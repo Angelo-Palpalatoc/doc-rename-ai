@@ -11,7 +11,9 @@
     "test": "vitest run",
     "fetch:models": "node scripts/fetch-models.mjs",
     "prebuild": "node scripts/copy-ocr-assets.mjs",
-    "predev": "node scripts/copy-ocr-assets.mjs"
+    "predev": "node scripts/copy-ocr-assets.mjs",
+    "eval": "vitest run --config scripts/eval.config.mjs",
+    "fetch:eval": "node scripts/fetch-eval.mjs"
   },
   "dependencies": {
     "fflate": "^0.8.4",
@@ -23,6 +25,7 @@
     "react-dom": "^19.0.0"
   },
   "devDependencies": {
+    "@napi-rs/canvas": "0.1.100",
     "@types/node": "^22.10.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",

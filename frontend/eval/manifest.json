@@ -1,0 +1,72 @@
+[
+  {
+    "id": "creit-original",
+    "category": "certificate_of_incorporation",
+    "url": "https://creit.com.ph/assets/Pdf/Certificate-of-Incorporation.pdf",
+    "page": 1,
+    "expected_name": "Enfinity Philippines Renewable Resources Inc."
+  },
+  {
+    "id": "vista-original",
+    "category": "certificate_of_incorporation",
+    "url": "https://www.vistaland.com.ph/assets/about/business/incorporation/5a252902c0/ArticlesofIncorporationandBy-laws.pdf",
+    "page": 1,
+    "expected_name": "Vista Land & Lifescapes, Inc."
+  },
+  {
+    "id": "dynamic-care",
+    "category": "articles_of_incorporation",
+    "url": "https://dynamiccare.com.ph/uploads/ARTICLE%20OF%20INCORPORATION.pdf",
+    "page": 2,
+    "expected_name": "Dynamic Care Corporation"
+  },
+  {
+    "id": "ati-2014",
+    "category": "articles_of_incorporation",
+    "url": "https://www.asianterminals.com.ph/uploads/ArticlesByLaws/ATI%20Articles%20of%20Incorporation%20%28Amended%202014%29.pdf",
+    "page": 4,
+    "expected_name": "Asian Terminals, Inc."
+  },
+  {
+    "id": "vista-2007",
+    "category": "articles_of_incorporation",
+    "url": "https://www.vistaland.com.ph/assets/about/business/incorporation/5b0d16fc04/AmendedArticlesofIncorporation_March2007-v2.pdf",
+    "page": 2,
+    "expected_name": "Vista Land & Lifescapes, Inc."
+  },
+  {
+    "id": "mreit-2021",
+    "category": "secretary_certificate",
+    "url": "https://mreit.com.ph/assets/genericpage/files/frame-2/MREIT_BL-Amended-2Nov2021.pdf",
+    "page": 23,
+    "expected_name": "MREIT, Inc."
+  },
+  {
+    "id": "ati-2016",
+    "category": "secretary_certificate",
+    "url": "https://www.asianterminals.com.ph/uploads/ArticlesByLaws/2016%20Amended%20by%20Laws%20of%20ATI.pdf",
+    "page": 21,
+    "expected_name": "Asian Terminals, Inc."
+  },
+  {
+    "id": "phes-2024",
+    "category": "general_information_sheet",
+    "url": "https://www.phes.com.ph/wp-content/uploads/2024/07/PHES-2024-GIS.pdf",
+    "page": 1,
+    "expected_name": "Philippine Estates Corporation"
+  },
+  {
+    "id": "sccp-2024",
+    "category": "general_information_sheet",
+    "url": "https://documents.pse.com.ph/wp-content/uploads/sites/4/2024/08/2024-General-Information-Sheet.pdf",
+    "page": 2,
+    "expected_name": "Securities Clearing Corporation of the Philippines"
+  },
+  {
+    "id": "sunlife-2023",
+    "category": "general_information_sheet",
+    "url": "https://www.sunlife.com.ph/content/dam/sunlife/regional/philippines/documents/General%20Information%20Sheet%20%28SLFPI%202023%20v2%29%20.pdf",
+    "page": 8,
+    "expected_name": "Sun Life Financial Plans, Inc."
+  }
+]

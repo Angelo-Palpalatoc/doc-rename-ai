@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { extractPdf, renderScale } from "../ocr/pdf-extract";
+import { extractPdf, pdfBlock, renderScale } from "../ocr/pdf-extract";
 import { decodeCtc, detectBoxes, detectorSize, normalize } from "../ocr/ppocr";
 import { analyzeDocumentLocal } from "../local-pipeline";
 import { recognizeBitmap } from "../ocr/client";
@@ -19,9 +19,9 @@ function fixture(lengths: number[], images = false) {
   const destroy = vi.fn(async () => {});
   const render = vi.fn(() => ({ promise: Promise.resolve() }));
   const getPage = async (i: number) => ({
-    getTextContent: async () => ({ items: [{ str: "x".repeat(lengths[i - 1]) }] }),
+    getTextContent: async () => ({ items: [{ str: "x".repeat(lengths[i - 1]), width: 150, transform: [12, 0, 0, 12, 300, 388] }] }),
     getOperatorList: async () => ({ fnArray: images ? [42] : [] }),
-    getViewport: () => ({ width: 600, height: 800 }),
+    getViewport: () => ({ width: 600, height: 800, convertToViewportPoint: (x: number, y: number) => [x, 800 - y] }),
     render, cleanup,
   });
   const task = { promise: Promise.resolve({ numPages: lengths.length, getPage }), destroy };
@@ -30,7 +30,9 @@ function fixture(lengths: number[], images = false) {
     GlobalWorkerOptions: { workerSrc: "" },
     getDocument: () => task,
   };
-  const ocr = vi.fn(async () => "scan");
+  const ocr = vi.fn(async () => ({
+    text: "scan", blocks: [{ page: 1, text: "scan", x: 0, y: 0, width: 1, height: 1 }],
+  }));
   const run = () => extractPdf(new ArrayBuffer(1), ocr, undefined, api);
   return { run, ocr, cleanup, destroy, close, canvas, render, task };
 }
@@ -49,10 +51,15 @@ it("caps embedded pages without loading OCR and retains the full count", async (
 
 it("handles image watermarks, fallback and hybrid boundaries", async () => {
   const f = fixture([59, 199, 200], true);
-  f.ocr.mockResolvedValueOnce("");
+  f.ocr.mockResolvedValueOnce({ text: "", blocks: [] });
   expect(await f.run()).toEqual({
     text: "x".repeat(59) + "\fscan\f" + "x".repeat(200),
     source: "hybrid", page_count: 3,
+    blocks: [
+      { page: 1, text: "x".repeat(59), x: .5, y: .5, width: .25, height: expect.closeTo(.015) },
+      { page: 2, text: "scan", x: 0, y: 0, width: 1, height: 1 },
+      { page: 3, text: "x".repeat(200), x: .5, y: .5, width: .25, height: expect.closeTo(.015) },
+    ],
   });
   expect(f.ocr).toHaveBeenCalledTimes(2);
   expect(f.close).toHaveBeenCalledTimes(2);
@@ -109,7 +116,7 @@ it("hashes originals, bounds images and returns deterministic backend fields", a
   const close = vi.fn();
   const decode = vi.fn(async () => ({ width: 2800, height: 1200, close }));
   vi.stubGlobal("createImageBitmap", decode);
-  vi.mocked(recognizeBitmap).mockResolvedValueOnce("This is to certify that HARBORLINE FOODS INC has been registered.");
+  vi.mocked(recognizeBitmap).mockResolvedValueOnce({ blocks: [], text: "This is to certify that HARBORLINE FOODS INC has been registered." });
   const result = await analyzeDocumentLocal(new File(["abc"], "doc.JPG"), ["Harborline Foods, Inc."]);
   expect(result).toMatchObject({
     sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
@@ -118,4 +125,11 @@ it("hashes originals, bounds images and returns deterministic backend fields", a
   });
   expect(decode).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ resizeWidth: 1400 }));
   expect(close).toHaveBeenCalledTimes(2);
+});
+
+it("projects rotated PDF text and clips it to the page", () => {
+  const viewport = { width: 100, height: 200, convertToViewportPoint: (x: number, y: number) => [x, 200 - y] };
+  const item = { str: "title", width: 80, transform: [0, 25, -25, 0, 50, 150] };
+  expect(pdfBlock(item, 2, viewport)).toEqual({ page: 2, text: "title", x: .25, y: 0, width: .25, height: .25 });
+  expect(pdfBlock({ ...item, width: NaN }, 2, viewport)).toBeUndefined();
 });
