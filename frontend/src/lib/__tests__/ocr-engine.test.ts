@@ -1,0 +1,53 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { recognize } from "../ocr/engine";
+import { loadRuntime } from "../ocr/runtime";
+import { loadOcrModels } from "../model-loader";
+
+vi.mock("../ocr/runtime", () => ({ loadRuntime: vi.fn() }));
+vi.mock("../model-loader", () => ({ loadOcrModels: vi.fn() }));
+
+afterEach(() => vi.unstubAllGlobals());
+
+it("releases partial GPU sessions, retries on WASM and reuses the model pair", async () => {
+  const report = vi.fn();
+  const release = vi.fn();
+  const dispose = vi.fn();
+  const run = vi.fn(async () => ({
+    output: { data: new Float32Array(1024), dims: [1, 1, 32, 32], dispose },
+  }));
+  const session = { run, release, inputNames: ["input"], outputNames: ["output"] };
+  const create = vi.fn().mockResolvedValueOnce(session)
+    .mockRejectedValueOnce(new Error("GPU unavailable")).mockResolvedValue(session);
+  vi.mocked(loadRuntime).mockResolvedValue({
+    env: { wasm: { wasmPaths: "", numThreads: 1, proxy: false } },
+    Tensor: class {
+      data = new Float32Array();
+      dims = [];
+      dispose = dispose;
+    },
+    InferenceSession: { create },
+  });
+  vi.mocked(loadOcrModels).mockResolvedValue({
+    det: new Uint8Array([1]), rec: new Uint8Array([2]), dict: "a\nb", fromCache: true,
+  });
+  vi.stubGlobal("navigator", { gpu: {} });
+  vi.stubGlobal("OffscreenCanvas", class {
+    getContext() {
+      return {
+        fillRect: vi.fn(), drawImage: vi.fn(),
+        getImageData: () => ({ width: 32, height: 32, data: new Uint8ClampedArray(4096) }),
+      };
+    }
+  });
+  const bitmap = { width: 32, height: 32 } as ImageBitmap;
+  expect(await recognize(bitmap, report)).toBe("");
+  expect(await recognize(bitmap, report)).toBe("");
+  expect(loadOcrModels).toHaveBeenCalledOnce();
+  expect(create).toHaveBeenCalledTimes(4);
+  expect(create.mock.calls[0][1].executionProviders).toEqual(["webgpu", "wasm"]);
+  expect(create.mock.calls[2][1].executionProviders).toEqual(["wasm"]);
+  expect(report).toHaveBeenCalledWith({ stage: "engine", provider: "wasm", fallback: true });
+  expect(release).toHaveBeenCalledOnce();
+  expect(run).toHaveBeenCalledTimes(2);
+  expect(dispose).toHaveBeenCalledTimes(4);
+});

@@ -6,26 +6,10 @@ on:
   pull_request:
     branches: [main]
 
-jobs:
-  backend:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: backend
-    steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
-        with:
-          python-version: "3.12"
-      - name: Install dependencies
-        run: uv sync
-      - name: Lint with ruff
-        run: uv run ruff check .
-      - name: Run pytest
-        run: uv run pytest -v
-      - name: Run extraction eval benchmark
-        run: uv run python eval/run_eval.py
+permissions:
+  contents: read
 
+jobs:
   frontend:
     runs-on: ubuntu-latest
     defaults:
@@ -44,7 +28,7 @@ jobs:
         run: npm run typecheck
       - name: Lint
         run: npm run lint
-      - name: Run Vitest tests
+      - name: Unit & Golden Parity Tests
         run: npm test
       - name: Production build
         run: npm run build

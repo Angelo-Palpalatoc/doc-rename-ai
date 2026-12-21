@@ -1,71 +1,49 @@
 # DocRename AI
 
-
-
 **[Try Live Demo →](https://doc-rename-ai.vercel.app)**
 
-Hybrid **Next.js (TypeScript) + FastAPI (Python)** document OCR and intelligent auto-renaming workspace.
+**100% client-side, hardware-accelerated document OCR & intelligent auto-renaming workspace** built with **Next.js 15 (TypeScript) + PDF.js + ONNX Runtime Web (WebGPU / multi-core WASM SIMD)** on Vercel.
 
-Built as an AI Engineering portfolio project demonstrating a **deterministic-first, LLM-fallback extraction pipeline**:
-
-1. **Content Hashing (`SHA-256`)** — Detects exact duplicate uploads before running OCR or exporting.
-2. **Local Document Extraction (`PyMuPDF` + `RapidOCR`)** — Extracts embedded PDF text instantly and runs local ONNX OCR on scanned PDFs, PNGs, and JPGs with zero external system binaries.
-3. **Deterministic Rules & Company-List Matching** — Applies page-isolated corporate clause rules and bounded Optimal String Alignment (OSA) fuzzy matching against an optional uploaded `.xlsx` / `.csv` registry.
-4. **Optional Structured-Output LLM Fallback** — When deterministic rules return low confidence or ambiguity, optionally invokes **Gemini**, **OpenAI**, or local **Ollama** via typed `httpx` + Pydantic v2 structured output validation (no framework bloat).
-5. **Source-Preserving Batch Export** — Exports original unmodified file bytes inside a ZIP archive with cross-platform filename sanitization and deterministic `(1)`, `(2)` collision numbering.
+Every PDF, scan, camera photo, and Excel registry is processed **directly on the user's computer** — raw document bytes never leave the browser.
 
 ---
 
-## Architecture
+## Pipeline Architecture
 
-```
-Next.js 15 (TypeScript + Tailwind)
-        │  REST / multipart upload + JSON review state
-        ▼
-FastAPI (Python 3.12 + Pydantic v2)
-  ├── SHA-256 duplicate fingerprint
-  ├── PyMuPDF (digital text / page rasterization) + RapidOCR (ONNX)
-  ├── Deterministic clause parser + bounded OSA company-list matcher
-  ├── Optional LLM structured-output fallback (Gemini / OpenAI / Ollama)
-  └── Source-preserving ZIP exporter (safe filename sanitization)
-```
+1. **Web Crypto Content Hashing (`SHA-256`)** — Detects exact duplicate documents before running OCR or exporting.
+2. **Hybrid On-Device Extraction (`PDF.js` + `PP-OCRv4 Mobile ONNX`)** — Extracts embedded PDF text instantly (~100–200 ms, zero neural inference) and runs local **PP-OCRv4** (`ch_PP-OCRv4_det_infer.onnx` + `en_PP-OCRv4_rec_mobile.onnx` + `en_dict.txt`, ~12.4 MB cached in Browser Cache API) inside a dedicated Web Worker using **WebGPU** with automatic **multi-threaded WASM SIMD** fallback (`COOP: same-origin` / `COEP: require-corp`).
+3. **Deterministic Rules & Fuzzy Company-List Matching** — Applies page-isolated corporate clause rules and bounded Optimal String Alignment (OSA) fuzzy matching against an optional `.xlsx` / `.csv` registry parsed locally via lazy-loaded `fflate`.
+4. **Optional Text-Only LLM Fallback (`/api/llm-fallback`)** — When deterministic rules abstain (`needs_review`) and an optional Vercel LLM key (`Gemini` or `OpenAI`) is configured, sends only a short text excerpt (never the document file) for structured JSON extraction.
+5. **Source-Preserving Export** — Exports byte-identical copies locally via client-side `fflate` ZIP archives or direct **"Save to folder"** (File System Access API on Chromium desktop) with cross-platform filename sanitization and deterministic `(1)`, `(2)` collision numbering.
 
 ---
 
 ## Quick Start
 
-### 1. Backend (Python + `uv`)
-
-```powershell
-cd backend
-uv sync
-uv run uvicorn app.main:app --reload --port 8000
-```
-
-Optional: copy `backend/.env.example` to `backend/.env` and configure `LLM_PROVIDER` (`gemini`, `openai`, or `ollama`) to enable the AI fallback stage. Without an API key, the app runs 100% locally in deterministic OCR + rules mode.
-
-### 2. Frontend (Next.js + TypeScript)
-
-```powershell
+```bash
 cd frontend
-npm.cmd install
-npm.cmd run dev
+npm install
+npm run fetch:models
+npm run dev
 ```
 
 Open `http://localhost:3000`.
 
-### 3. Tests & Evaluation Benchmark
+### Tests & Verification
 
-```powershell
-cd backend
-uv run pytest
-uv run python eval/run_eval.py
+```bash
+cd frontend
+npm test
+npm run typecheck
+npm run lint
+npm run build
 ```
 
 ---
 
 ## Tech Stack
 
-- **Frontend:** Next.js, React, TypeScript, Tailwind CSS
-- **Backend:** Python 3.12, FastAPI, Pydantic v2, `httpx`, `PyMuPDF`, `RapidOCR (ONNX)`, `openpyxl`
-- **Tooling:** `uv`, `pytest`, ESLint, TypeScript strict mode
+- **App & Hosting:** Next.js 15, React 19, TypeScript, Tailwind CSS, Vercel
+- **On-Device Compute:** `onnxruntime-web` (WebGPU / multi-threaded WASM SIMD), PP-OCRv4 Mobile ONNX, `pdfjs-dist`, Web Workers, Browser Cache API, Web Crypto
+- **Client Parsing & Export:** `fflate` (lazy-loaded `.xlsx` OOXML & `.zip`), File System Access API
+- **Testing:** Vitest (58 unit + golden parity tests), ESLint, TypeScript strict mode

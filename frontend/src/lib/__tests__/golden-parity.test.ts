@@ -18,13 +18,13 @@ interface GoldenEvalCase {
 
 const datasetPath = path.resolve(
   __dirname,
-  "../../../../backend/eval/dataset.json"
+  "../__fixtures__/eval-dataset.json"
 );
 const goldenCases = JSON.parse(
   fs.readFileSync(datasetPath, "utf-8")
 ) as GoldenEvalCase[];
 
-describe("Golden parity against backend/eval/dataset.json", () => {
+describe("Golden parity against ../__fixtures__/eval-dataset.json", () => {
   it("loads all golden benchmark cases", () => {
     expect(goldenCases.length).toBeGreaterThanOrEqual(7);
   });
