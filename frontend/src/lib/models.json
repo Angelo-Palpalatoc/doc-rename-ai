@@ -1,10 +1,17 @@
 {
   "det": {
     "file": "ch_PP-OCRv4_det_infer.onnx",
-    "sha256": "d2a7720d45a54257208b1e13e36a8479894cb74155a5efe29462512d42f49da9"
+    "sha256": "d2a7720d45a54257208b1e13e36a8479894cb74155a5efe29462512d42f49da9",
+    "bytes": 4745517
   },
   "rec": {
-    "file": "ch_PP-OCRv4_rec_infer.onnx",
-    "sha256": "48fc40f24f6d2a207a2b1091d3437eb3cc3eb6b676dc3ef9c37384005483683b"
+    "file": "en_PP-OCRv4_rec_mobile.onnx",
+    "sha256": "e8770c967605983d1570cdf5352041dfb68fa0c21664f49f47b155abd3e0e318",
+    "bytes": 7653044
+  },
+  "dict": {
+    "file": "en_dict.txt",
+    "sha256": "5662df9d2d03f0e8ca0d3b0649d6acbab904b6a14b3d3521463c71c37c668ce3",
+    "bytes": 190
   }
 }
