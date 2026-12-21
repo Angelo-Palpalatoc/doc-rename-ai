@@ -1,9 +1,9 @@
-import { dependencies } from "../../../package.json";
+import pkg from "../../../package.json";
 import type { AnalyzeDocumentResponse } from "../types";
 
 export const MAX_PDF_PAGES = 30;
 export const PDF_RENDER_LONG_EDGE = 1200;
-const root = `/ort/pdfjs-dist-${dependencies["pdfjs-dist"]}/`;
+const root = `/ort/pdfjs-dist-${pkg.dependencies["pdfjs-dist"]}/`;
 
 export interface Extraction {
   text: string;

@@ -1,4 +1,4 @@
-import { dependencies } from "../../../package.json";
+import pkg from "../../../package.json";
 import type { Provider } from "./engine";
 
 interface Tensor {
@@ -20,7 +20,7 @@ interface Runtime {
   };
 }
 
-const root = `/ort/onnxruntime-web-${dependencies["onnxruntime-web"]}/dist/`;
+const root = `/ort/onnxruntime-web-${pkg.dependencies["onnxruntime-web"]}/dist/`;
 
 export async function loadRuntime() {
   const ort: Runtime = await import(/* webpackIgnore: true */ root + "ort.webgpu.min.mjs");

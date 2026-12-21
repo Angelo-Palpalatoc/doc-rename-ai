@@ -12,7 +12,10 @@ import {
   exportRenamedZip,
   fetchHealth,
   uploadCompanyList,
+  type LocalRuntimeTelemetry,
 } from "@/lib/api";
+import { saveBatchToFolder, supportsFolderExport } from "@/lib/export";
+import { clearModelCache, getModelCacheStatus } from "@/lib/model-loader";
 import type { DocumentItem, HealthResponse } from "@/lib/types";
 
 type AppScreen = "HOME" | "SINGLE" | "BATCH";
@@ -47,7 +50,10 @@ function sanitizeFilename(stem: string, ext: string): string {
 export default function HomePage() {
   const [screen, setScreen] = useState<AppScreen>("HOME");
   const [health, setHealth] = useState<HealthResponse | null>(null);
-  const [useLlmFallback, setUseLlmFallback] = useState(true);
+  const [useLlmFallback, setUseLlmFallback] = useState(false);
+  const [localEngine, setLocalEngine] = useState<LocalRuntimeTelemetry | null>(null);
+  const [modelsCached, setModelsCached] = useState(false);
+  const [canSaveToFolder, setCanSaveToFolder] = useState(false);
 
   // Optional company registry
   const [companies, setCompanies] = useState<string[]>([]);
@@ -70,6 +76,7 @@ export default function HomePage() {
   const [batchStarted, setBatchStarted] = useState(false);
   const [batchConfirmId, setBatchConfirmId] = useState<string | null>(null);
   const [batchExporting, setBatchExporting] = useState(false);
+  const [batchSavingFolder, setBatchSavingFolder] = useState(false);
 
   // Shared dialogs, history, snackbar, viewer
   const [history, setHistory] = useState<HistoryEntry[]>([]);
@@ -87,8 +94,15 @@ export default function HomePage() {
 
   useEffect(() => {
     fetchHealth()
-      .then(setHealth)
+      .then((h) => {
+        setHealth(h);
+        setUseLlmFallback(Boolean(h.llm_configured));
+      })
       .catch(() => setHealth(null));
+    getModelCacheStatus()
+      .then((s) => setModelsCached(s.cached))
+      .catch(() => setModelsCached(false));
+    setCanSaveToFolder(supportsFolderExport());
   }, []);
 
   useEffect(() => {
@@ -125,7 +139,7 @@ export default function HomePage() {
     setInlineError(null);
     setSingleSavedName(null);
     setSingleProgress(5);
-    setSingleStageLabel("Uploading document…");
+    setSingleStageLabel("Reading document locally…");
     setSingleItem((prev) => (prev ? { ...prev, status: "analyzing" } : prev));
 
     try {
@@ -133,9 +147,13 @@ export default function HomePage() {
         singleItem.file,
         companies,
         useLlmFallback,
-        (pct, label) => {
+        (pct, label, telemetry) => {
           setSingleProgress(pct);
           setSingleStageLabel(label);
+          if (telemetry) {
+            setLocalEngine(telemetry);
+            setModelsCached(true);
+          }
         }
       );
       const isDuplicate = savedHashes.has(analysis.sha256);
@@ -230,46 +248,50 @@ export default function HomePage() {
 
     const seenInBatch = new Set<string>(savedHashes);
 
-    await Promise.all(
-      batchItems.map(async (entry) => {
-        try {
-          const analysis = await analyzeDocument(
-            entry.file,
-            companies,
-            useLlmFallback
-          );
-          const isDuplicate = seenInBatch.has(analysis.sha256);
-          seenInBatch.add(analysis.sha256);
+    for (const entry of batchItems) {
+      try {
+        const analysis = await analyzeDocument(
+          entry.file,
+          companies,
+          useLlmFallback,
+          (_pct, _label, telemetry) => {
+            if (telemetry) {
+              setLocalEngine(telemetry);
+              setModelsCached(true);
+            }
+          }
+        );
+        const isDuplicate = seenInBatch.has(analysis.sha256);
+        seenInBatch.add(analysis.sha256);
 
-          setBatchItems((prev) =>
-            prev.map((item) =>
-              item.id === entry.id
-                ? {
-                    ...item,
-                    status: "ready",
-                    analysis,
-                    editedName: analysis.suggested_name ?? "",
-                    isDuplicate,
-                  }
-                : item
-            )
-          );
-        } catch (err) {
-          setBatchItems((prev) =>
-            prev.map((item) =>
-              item.id === entry.id
-                ? {
-                    ...item,
-                    status: "error",
-                    error:
-                      err instanceof Error ? err.message : "Analysis failed.",
-                  }
-                : item
-            )
-          );
-        }
-      })
-    );
+        setBatchItems((prev) =>
+          prev.map((item) =>
+            item.id === entry.id
+              ? {
+                  ...item,
+                  status: "ready",
+                  analysis,
+                  editedName: analysis.suggested_name ?? "",
+                  isDuplicate,
+                }
+              : item
+          )
+        );
+      } catch (err) {
+        setBatchItems((prev) =>
+          prev.map((item) =>
+            item.id === entry.id
+              ? {
+                  ...item,
+                  status: "error",
+                  error:
+                    err instanceof Error ? err.message : "Analysis failed.",
+                }
+              : item
+          )
+        );
+      }
+    }
   };
 
   const handleConfirmBatchSave = () => {
@@ -328,6 +350,30 @@ export default function HomePage() {
       );
     } finally {
       setBatchExporting(false);
+    }
+  };
+
+  const handleBatchSaveToFolder = async () => {
+    const ready = batchItems.filter(
+      (i) => i.status === "ready" && i.analysis && i.editedName.trim()
+    );
+    if (ready.length === 0) return;
+
+    setBatchSavingFolder(true);
+    setInlineError(null);
+    try {
+      const saved = await saveBatchToFolder(
+        ready.map((i) => ({ file: i.file, targetName: i.editedName.trim() }))
+      );
+      if (saved) {
+        setSnackbarMessage(`✓ Saved ${saved.savedCount} files to folder`);
+      }
+    } catch (err) {
+      setInlineError(
+        err instanceof Error ? err.message : "Failed to save files to folder."
+      );
+    } finally {
+      setBatchSavingFolder(false);
     }
   };
 
@@ -455,16 +501,35 @@ export default function HomePage() {
               </p>
             </div>
 
-            <div className="flex items-center gap-2.5">
+            <div className="flex items-center gap-2">
+              <span
+                title={
+                  localEngine
+                    ? `Running 100% on your device via ${localEngine.provider === "webgpu" ? "WebGPU" : "WASM CPU"}${modelsCached ? " · Models cached" : ""}`
+                    : modelsCached
+                      ? "100% on-device browser OCR · Models cached locally"
+                      : "100% on-device browser OCR (files never leave your device)"
+                }
+                className="hidden rounded-full border border-slate-200 bg-[#F3F6FA] px-2.5 py-1 text-[11px] font-medium text-[#162B43] sm:inline-flex"
+              >
+                {localEngine
+                  ? localEngine.provider === "webgpu"
+                    ? "Local · WebGPU"
+                    : "Local · CPU"
+                  : modelsCached
+                    ? "Local · Cached"
+                    : "Local"}
+              </span>
               <button
                 type="button"
+                disabled={Boolean(health && !health.llm_configured)}
                 onClick={() => setUseLlmFallback((v) => !v)}
                 title={
-                  health
-                    ? `OCR: ${health.ocr_engine} · LLM: ${health.llm_provider}`
-                    : "Toggle AI fallback"
+                  health && !health.llm_configured
+                    ? "Optional AI fallback is not configured on this deployment — running 100% on-device"
+                    : "Send short text excerpt (never raw files) to AI fallback only when rules cannot identify the company"
                 }
-                className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
                   useLlmFallback
                     ? "border-[#0054A4]/30 bg-[#0054A4]/10 text-[#0054A4]"
                     : "border-slate-300 bg-slate-100 text-[#536477]"
@@ -472,9 +537,6 @@ export default function HomePage() {
               >
                 AI: {useLlmFallback ? "On" : "Off"}
               </button>
-              <span className="text-[11px] font-semibold tracking-wider text-[#B51F32]">
-                DEMO
-              </span>
             </div>
           </div>
         </div>
@@ -806,14 +868,26 @@ export default function HomePage() {
                   Start batch rename
                 </button>
                 {batchStarted && (
-                  <button
-                    type="button"
-                    disabled={batchExporting}
-                    onClick={handleBatchExportZip}
-                    className="rounded-full border border-[#0054A4] bg-white px-4 py-2.5 text-sm font-semibold text-[#0054A4] hover:bg-[#0054A4]/5 disabled:opacity-40"
-                  >
-                    {batchExporting ? "Exporting…" : "Export all ZIP"}
-                  </button>
+                  <>
+                    {canSaveToFolder && (
+                      <button
+                        type="button"
+                        disabled={batchSavingFolder || batchExporting}
+                        onClick={handleBatchSaveToFolder}
+                        className="rounded-full border border-[#0054A4] bg-white px-4 py-2.5 text-sm font-semibold text-[#0054A4] hover:bg-[#0054A4]/5 disabled:opacity-40"
+                      >
+                        {batchSavingFolder ? "Saving…" : "Save to folder"}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={batchExporting || batchSavingFolder}
+                      onClick={handleBatchExportZip}
+                      className="rounded-full border border-[#0054A4] bg-white px-4 py-2.5 text-sm font-semibold text-[#0054A4] hover:bg-[#0054A4]/5 disabled:opacity-40"
+                    >
+                      {batchExporting ? "Exporting…" : "Export all ZIP"}
+                    </button>
+                  </>
                 )}
               </div>
             </div>
@@ -1161,11 +1235,23 @@ export default function HomePage() {
               About this demo
             </h3>
             <p className="text-sm leading-relaxed text-[#536477]">
-              Documents are processed through local PyMuPDF + RapidOCR (ONNX)
-              with deterministic corporate naming rules and an optional
-              structured-output LLM fallback. Original files stay unchanged.
+              Documents are processed 100% on your device using browser PDF.js +
+              PP-OCRv4 ONNX (WebGPU / multi-core WASM) with deterministic naming
+              rules. Raw PDFs and images never leave your browser, and original
+              files stay byte-for-byte unchanged.
             </p>
-            <div className="flex justify-end">
+            <div className="flex items-center justify-between gap-2 pt-1">
+              <button
+                type="button"
+                onClick={async () => {
+                  await clearModelCache();
+                  setModelsCached(false);
+                  setSnackbarMessage("Cleared cached OCR models");
+                }}
+                className="rounded-full px-3 py-2 text-xs font-medium text-[#536477] hover:bg-slate-100"
+              >
+                Clear model cache
+              </button>
               <button
                 type="button"
                 onClick={() => setAboutOpen(false)}

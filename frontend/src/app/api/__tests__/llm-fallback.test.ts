@@ -1,10 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { GET as healthGet } from "../health/route";
-import {
-  GET as fallbackGet,
-  POST as fallbackPost,
-  parseLlmExtractionPayload,
-} from "../llm-fallback/route";
+import { GET as fallbackGet, POST as fallbackPost } from "../llm-fallback/route";
+import { parseLlmExtractionPayload } from "@/lib/server/llm-config";
 
 const origEnv = { ...process.env };
 
