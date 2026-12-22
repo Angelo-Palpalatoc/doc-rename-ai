@@ -114,3 +114,10 @@ describe("rules.allocateFilename", () => {
     );
   });
 });
+
+it("rejects invalid document dates before appending a collision suffix", () => {
+  for (const date of ["2024-02-30", "../unsafe"]) {
+    expect(() => allocateFilename("Acme", ".pdf", ["Acme.pdf"], date))
+      .toThrow("Invalid document date");
+  }
+});
