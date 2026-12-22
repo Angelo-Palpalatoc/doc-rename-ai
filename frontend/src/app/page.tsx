@@ -15,6 +15,7 @@ import {
   type LocalRuntimeTelemetry,
 } from "@/lib/api";
 import { saveBatchToFolder, supportsFolderExport } from "@/lib/export";
+import { clearCompanies, loadCompanies, rememberCompany } from "@/lib/company-memory";
 import { allocateFilename } from "@/lib/rules";
 import { clearModelCache, getModelCacheStatus } from "@/lib/model-loader";
 import type { DocumentItem, HealthResponse } from "@/lib/types";
@@ -67,6 +68,23 @@ export default function HomePage() {
   const [modelsCached, setModelsCached] = useState(false);
   const [canSaveToFolder, setCanSaveToFolder] = useState(false);
 
+  const [verified, setVerified] = useState<string[]>([]);
+  const [memoryError, setMemoryError] = useState<string | null>(null);
+
+  const updateMemory = (action: () => string[], failure: string) => {
+    try {
+      setVerified(action());
+      setMemoryError(null);
+    } catch {
+      setMemoryError(failure);
+    }
+  };
+
+  const remember = (name: string) => updateMemory(
+    () => rememberCompany(name),
+    "Could not remember this name. Check browser storage or clear saved names."
+  );
+
   // Optional company registry
   const [companies, setCompanies] = useState<string[]>([]);
   const [companyFilename, setCompanyFilename] = useState<string | null>(null);
@@ -105,6 +123,7 @@ export default function HomePage() {
   const singleNameInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
+    updateMemory(loadCompanies, "Could not read saved names. Check browser storage or clear saved names.");
     fetchHealth()
       .then((h) => {
         setHealth(h);
@@ -166,7 +185,8 @@ export default function HomePage() {
             setLocalEngine(telemetry);
             setModelsCached(true);
           }
-        }
+        },
+        verified
       );
       const isDuplicate = savedHashes.has(analysis.sha256);
       setSingleItem((prev) =>
@@ -188,7 +208,7 @@ export default function HomePage() {
         prev ? { ...prev, status: "error", error: msg } : prev
       );
     }
-  }, [companies, savedHashes, singleItem, useLlmFallback]);
+  }, [companies, savedHashes, singleItem, useLlmFallback, verified]);
 
   const triggerDownload = (file: File, filename: string) => {
     const url = URL.createObjectURL(file);
@@ -205,6 +225,7 @@ export default function HomePage() {
     if (!target) return;
 
     triggerDownload(singleItem.file, target);
+    remember(singleItem.editedName);
     setHistory((prev) => [
       {
         id: makeId(),
@@ -268,7 +289,8 @@ export default function HomePage() {
               setLocalEngine(telemetry);
               setModelsCached(true);
             }
-          }
+          },
+          verified
         );
         const isDuplicate = seenInBatch.has(analysis.sha256);
         seenInBatch.add(analysis.sha256);
@@ -312,6 +334,7 @@ export default function HomePage() {
     if (!target) return;
 
     triggerDownload(item.file, target);
+    remember(item.editedName);
     setHistory((prev) => [
       {
         id: makeId(),
@@ -406,27 +429,46 @@ export default function HomePage() {
   const batchProposal = saveProposal(batchConfirmItem, history);
 
   const companyListRow = (
-    <div className="flex items-center justify-between gap-3 py-1">
-      <div className="min-w-0 flex-1">
-        <p className="text-xs font-medium text-[#162B43]">Company list</p>
-        <p className="truncate text-xs text-[#536477]">
-          {companies.length === 0
-            ? "Optional"
-            : `${companyFilename} · ${companies.length} companies`}
-        </p>
+    <>
+      <div className="flex items-center justify-between gap-3 py-1">
+        <div className="min-w-0 flex-1">
+          <p className="text-xs font-medium text-[#162B43]">Company list</p>
+          <p className="truncate text-xs text-[#536477]">
+            {companies.length === 0
+              ? "Optional"
+              : `${companyFilename} · ${companies.length} companies`}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() =>
+            companies.length === 0
+              ? companyListInputRef.current?.click()
+              : setManageListOpen(true)
+          }
+          className="shrink-0 rounded-lg px-3 py-1.5 text-sm font-medium text-[#0054A4] hover:bg-[#0054A4]/10"
+        >
+          {companies.length === 0 ? "Import Excel" : "Change"}
+        </button>
       </div>
-      <button
-        type="button"
-        onClick={() =>
-          companies.length === 0
-            ? companyListInputRef.current?.click()
-            : setManageListOpen(true)
-        }
-        className="shrink-0 rounded-lg px-3 py-1.5 text-sm font-medium text-[#0054A4] hover:bg-[#0054A4]/10"
-      >
-        {companies.length === 0 ? "Import Excel" : "Change"}
-      </button>
-    </div>
+      <div className="flex items-center justify-between gap-3 border-t border-neutral-200 text-xs text-neutral-700">
+        <p className="py-2" role="status">
+          {memoryError ?? `Confirmed names saved in this browser (${verified.length})`}
+        </p>
+        {(verified.length > 0 || memoryError) && (
+          <button
+            type="button"
+            className="min-h-11 shrink-0 px-3 font-medium underline focus-visible:outline-2"
+            onClick={() => updateMemory(() => {
+              clearCompanies();
+              return [];
+            }, "Could not clear names. Allow browser storage and try again.")}
+          >
+            Clear names
+          </button>
+        )}
+      </div>
+    </>
   );
 
   return (

@@ -1,4 +1,4 @@
-import type { TextBlock } from "./types";
+import type { Recognition, TextBlock } from "./types";
 import { loadRuntime } from "./runtime";
 import { loadOcrModels, type ModelLoadProgress } from "../model-loader";
 import { decodeCtc, detectBoxes, detectorSize, normalize, type Box } from "./ppocr";
@@ -94,20 +94,62 @@ async function read(engine: Engine, bitmap: ImageBitmap, report: Report) {
   return { text: blocks.map(block => block.text).join("\n"), blocks };
 }
 
+function yieldScore(text: string) {
+  return text.match(/[\p{L}\p{N}]/gu)?.length ?? 0;
+}
+
+async function rotate(bitmap: ImageBitmap, turns: number) {
+  const { width, height } = bitmap;
+  const canvas = new OffscreenCanvas(turns % 2 ? height : width, turns % 2 ? width : height);
+  try {
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Cannot rotate image. Try a browser with OffscreenCanvas support.");
+    context.translate(canvas.width / 2, canvas.height / 2);
+    context.rotate(turns * Math.PI / 2);
+    context.drawImage(bitmap, -width / 2, -height / 2);
+    return canvas.transferToImageBitmap?.() ?? await createImageBitmap(canvas);
+  } finally {
+    canvas.width = canvas.height = 0;
+  }
+}
+
+export async function readOrientations(bitmap: ImageBitmap, scan: (image: ImageBitmap) => Promise<Recognition>) {
+  let best = await scan(bitmap);
+  if (/^(?:\s*\S){15}/u.test(best.text)) return best;
+  // Some canvas adapters support pixel reads but cannot produce bitmaps.
+  if (!OffscreenCanvas.prototype.transferToImageBitmap && typeof createImageBitmap !== "function") return best;
+  let score = yieldScore(best.text);
+  for (const turns of [1, 2, 3]) {
+    const rotated = await rotate(bitmap, turns);
+    try {
+      const candidate = await scan(rotated);
+      const next = yieldScore(candidate.text);
+      if (next > score) {
+        best = candidate;
+        score = next;
+      }
+    } finally {
+      rotated.close();
+    }
+  }
+  return best;
+}
+
 // The worker serializes requests so a failed GPU session can be replaced safely.
 export async function recognize(bitmap: ImageBitmap, report: Report) {
   const preferred = "gpu" in navigator && navigator.gpu ? "webgpu" : "wasm";
   engine ??= await initialize(preferred, report);
   report({ stage: "engine", provider: engine.provider, fallback: engine.provider !== preferred });
+  const active = engine;
   try {
-    return await read(engine, bitmap, report);
+    return await readOrientations(bitmap, image => read(active, image, report));
   } catch (error) {
-    if (engine.provider !== "webgpu") throw error;
-    const failed = engine;
+    if (active.provider !== "webgpu") throw error;
     engine = undefined;
     report({ stage: "engine", provider: "wasm", fallback: true });
-    await Promise.all([failed.det.release(), failed.rec.release()]);
-    engine = await initialize("wasm", report);
-    return read(engine, bitmap, report);
+    await Promise.all([active.det.release(), active.rec.release()]);
+    const cpu = await initialize("wasm", report);
+    engine = cpu;
+    return readOrientations(bitmap, image => read(cpu, image, report));
   }
 }
