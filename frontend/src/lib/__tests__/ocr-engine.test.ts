@@ -40,8 +40,8 @@ it("releases partial GPU sessions, retries on WASM and reuses the model pair", a
     }
   });
   const bitmap = { width: 32, height: 32 } as ImageBitmap;
-  expect(await recognize(bitmap, report)).toBe("");
-  expect(await recognize(bitmap, report)).toBe("");
+  expect(await recognize(bitmap, report)).toEqual({ text: "", blocks: [] });
+  expect(await recognize(bitmap, report)).toEqual({ text: "", blocks: [] });
   expect(loadOcrModels).toHaveBeenCalledOnce();
   expect(create).toHaveBeenCalledTimes(4);
   expect(create.mock.calls[0][1].executionProviders).toEqual(["webgpu", "wasm"]);
@@ -50,4 +50,12 @@ it("releases partial GPU sessions, retries on WASM and reuses the model pair", a
   expect(release).toHaveBeenCalledOnce();
   expect(run).toHaveBeenCalledTimes(2);
   expect(dispose).toHaveBeenCalledTimes(4);
+
+  const map = new Float32Array(32 * 16);
+  for (let y = 0; y < 4; y++) map.fill(1, y * 32, y * 32 + 4);
+  run.mockResolvedValueOnce({ output: { data: map, dims: [1, 1, 16, 32], dispose } })
+    .mockResolvedValueOnce({ output: { data: Float32Array.of(0, 1, 0), dims: [1, 1, 3], dispose } });
+  expect(await recognize(bitmap, report)).toEqual({
+    text: "a", blocks: [{ page: 1, text: "a", x: 0, y: 0, width: 6 / 32, height: 6 / 16 }],
+  });
 });

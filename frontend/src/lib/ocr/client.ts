@@ -1,3 +1,4 @@
+import type { Recognition } from "./types";
 import type { Progress } from "./engine";
 import type { Reply } from "./ocr.worker";
 
@@ -5,7 +6,7 @@ let worker: Worker | undefined;
 let queue = Promise.resolve();
 
 function run(bitmap: ImageBitmap, report?: (progress: Progress) => void) {
-  return new Promise<string>((resolve, reject) => {
+  return new Promise<Recognition>((resolve, reject) => {
     worker ??= new Worker(new URL("./ocr.worker.ts", import.meta.url), { type: "module" });
     const current = worker;
     function reset() {
@@ -21,7 +22,7 @@ function run(bitmap: ImageBitmap, report?: (progress: Progress) => void) {
       }
       current.onmessage = null;
       if ("error" in data) reject(new Error(data.error));
-      else resolve(data.text);
+      else resolve(data);
     };
     current.postMessage(bitmap, [bitmap]);
   });

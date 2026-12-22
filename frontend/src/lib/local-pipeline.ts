@@ -51,7 +51,7 @@ export async function analyzeDocumentLocal(
   } else {
     const bitmap = await decodeImage(file);
     try {
-      result = { text: await recognize(bitmap), page_count: 1, source: "rapidocr" };
+      result = { ...await recognize(bitmap), page_count: 1, source: "rapidocr" };
     } finally {
       bitmap.close();
     }
