@@ -48,9 +48,11 @@ export function renderScale({ width, height }: Viewport) {
 // viewport so crop offsets and page rotation agree with the rasterized page.
 export function pdfBlock(item: TextItem, page: number, viewport: ReturnType<Page["getViewport"]>): TextBlock | undefined {
   const { str, transform: t, width } = item;
-  if (!str?.trim() || !t || !width) return;
+  if (!str?.trim() || !t || t.length < 6 || typeof width !== "number" || !Number.isFinite(width) || width <= 0) return;
+  if (!t.slice(0, 6).every(Number.isFinite)) return;
+  if (!Number.isFinite(viewport.width) || !Number.isFinite(viewport.height) || viewport.width <= 0 || viewport.height <= 0) return;
   const fontSize = Math.hypot(t[0], t[1]);
-  if (!fontSize) return;
+  if (!Number.isFinite(fontSize) || fontSize <= 0) return;
   const dx = t[0] / fontSize, dy = t[1] / fontSize;
   const corners = [[0, 0], [width, 0], [0, fontSize], [width, fontSize]].map(([u, v]) =>
     viewport.convertToViewportPoint(t[4] + u * dx - v * dy, t[5] + u * dy + v * dx));
