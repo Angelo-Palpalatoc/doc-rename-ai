@@ -1,9 +1,10 @@
-import { extractCandidates } from "./rules";
+import type { TextBlock } from "./ocr/types";
+import { businessCandidates, extractCandidates, LEGAL_SUFFIX } from "./rules";
+import { extractSpatialCandidates } from "./spatial-scorer";
 import type { ExtractionMethod } from "./types";
 
 const PUNCTUATION = /[.,'’]/g;
 const WHITESPACE = /\s+/g;
-const DIGIT_RE = /\d/;
 
 const LEGAL_FORMS: Record<string, string> = {
   INC: "INC",
@@ -18,6 +19,8 @@ const LEGAL_FORMS: Record<string, string> = {
   PARTNERSHIP: "PARTNERSHIP",
   LLC: "LLC",
   LLP: "LLP",
+  AG: "AG",
+  GMBH: "GMBH",
 };
 
 export type MatchKind = "exact" | "fuzzy" | "rules_only" | "none";
@@ -25,54 +28,75 @@ export type MatchKind = "exact" | "fuzzy" | "rules_only" | "none";
 export interface CompanyMatchResult {
   suggestedName: string | null;
   evidence: string | null;
-  ambiguous: boolean;
   matchedFromList: boolean;
+  ambiguous: boolean;
   matchKind: MatchKind;
 }
 
-/**
- * Ignore presentation punctuation while preserving word boundaries and entity type.
- */
 export function normalizeCompanyName(value: string): string {
   const cleaned = value.toUpperCase().replace(PUNCTUATION, "");
   return cleaned.replace(WHITESPACE, " ").trim();
 }
 
-/**
- * Resolve extracted document candidates against an optional company registry.
- */
-export function resolveCompanyMatch(
-  text: string,
-  companies: readonly string[]
-): CompanyMatchResult {
-  const rawCandidates = extractCandidates(text);
+function dedupeCandidates(rawCandidates: readonly string[]): string[] {
   const seenKeys = new Set<string>();
   const candidates: string[] = [];
-
   for (const candidate of rawCandidates) {
     const key = normalizeCompanyName(candidate);
-    if (!seenKeys.has(key)) {
+    if (key && !seenKeys.has(key)) {
       seenKeys.add(key);
       candidates.push(candidate);
     }
+  }
+  return candidates;
+}
+
+export function resolveCompanyMatch(
+  text: string,
+  companies: readonly string[],
+  blocks?: readonly TextBlock[],
+): CompanyMatchResult {
+  let candidates = dedupeCandidates(extractCandidates(text));
+
+  if (candidates.length === 0 && blocks && blocks.length > 0) {
+    candidates = dedupeCandidates(extractSpatialCandidates(blocks));
+  }
+
+  if (candidates.length === 0) {
+    const pages = text.split("\f");
+    const fallback: string[] = [];
+    for (const page of pages) {
+      fallback.push(...businessCandidates(page));
+    }
+    candidates = dedupeCandidates(fallback);
   }
 
   if (candidates.length === 0) {
     return {
       suggestedName: null,
       evidence: null,
-      ambiguous: false,
       matchedFromList: false,
+      ambiguous: false,
       matchKind: "none",
     };
   }
 
   if (candidates.length !== 1) {
+    if (blocks && blocks.length > 0 && candidates.length === 2) {
+      const combined = `${candidates[0]} - ${candidates[1]}`;
+      return {
+        suggestedName: combined,
+        evidence: combined,
+        matchedFromList: false,
+        ambiguous: false,
+        matchKind: "rules_only",
+      };
+    }
     return {
       suggestedName: null,
       evidence: null,
-      ambiguous: true,
       matchedFromList: false,
+      ambiguous: true,
       matchKind: "none",
     };
   }
@@ -84,9 +108,7 @@ export function resolveCompanyMatch(
   const seenEntries = new Set<string>();
   for (const entry of companies) {
     const stripped = entry.trim();
-    if (!stripped) {
-      continue;
-    }
+    if (!stripped) continue;
     const entryKey = normalizeCompanyName(stripped);
     if (!seenEntries.has(entryKey)) {
       seenEntries.add(entryKey);
@@ -99,22 +121,22 @@ export function resolveCompanyMatch(
       return {
         suggestedName: entry,
         evidence,
-        ambiguous: false,
         matchedFromList: true,
+        ambiguous: false,
         matchKind: "exact",
       };
     }
   }
 
   const near = uniqueEntries.filter((entry) =>
-    isNearby(key, normalizeCompanyName(entry))
+    isNearby(key, normalizeCompanyName(entry)),
   );
   if (near.length === 0) {
     return {
       suggestedName: evidence,
       evidence,
-      ambiguous: false,
       matchedFromList: false,
+      ambiguous: false,
       matchKind: "rules_only",
     };
   }
@@ -122,71 +144,59 @@ export function resolveCompanyMatch(
     return {
       suggestedName: near[0],
       evidence,
-      ambiguous: false,
       matchedFromList: true,
+      ambiguous: false,
       matchKind: "fuzzy",
     };
   }
   return {
     suggestedName: null,
     evidence,
-    ambiguous: true,
     matchedFromList: false,
+    ambiguous: true,
     matchKind: "none",
   };
 }
 
-/**
- * Map a deterministic match result to the canonical pipeline extraction method and confidence.
- */
 export function classifyCompanyMatch(match: CompanyMatchResult): {
   method: ExtractionMethod;
   confidence: number;
 } {
-  switch (match.matchKind) {
-    case "exact":
-      return { method: "company_list_exact", confidence: 0.98 };
-    case "fuzzy":
-      return { method: "company_list_fuzzy", confidence: 0.9 };
-    case "rules_only":
-      return { method: "deterministic_rules", confidence: 0.85 };
-    default:
-      return { method: "needs_review", confidence: 0.0 };
+  if (match.matchKind === "exact") {
+    return { method: "company_list_exact", confidence: 0.98 };
   }
+  if (match.matchKind === "fuzzy") {
+    return { method: "company_list_fuzzy", confidence: 0.9 };
+  }
+  if (match.matchKind === "rules_only") {
+    return { method: "deterministic_rules", confidence: 0.85 };
+  }
+  return { method: "needs_review", confidence: 0.0 };
 }
 
-/**
- * Strict fuzzy match for OCR typos without conflating distinct legal forms or short tokens.
- */
 function isNearby(left: string, right: string): boolean {
   const a = left.split(" ");
   const b = right.split(" ");
-  if (a.length !== b.length || a.length < 2) {
-    return false;
-  }
+  if (a.length !== b.length || a.length < 2) return false;
 
-  const lastA = a[a.length - 1];
-  const lastB = b[b.length - 1];
-  const formA = LEGAL_FORMS[lastA];
-  const formB = LEGAL_FORMS[lastB];
+  const formA = LEGAL_FORMS[a[a.length - 1]];
+  const formB = LEGAL_FORMS[b[b.length - 1]];
   if (formA !== undefined && formB !== undefined && formA !== formB) {
     return false;
   }
 
   const bodyA = a.slice(0, -1).join(" ");
   const bodyB = b.slice(0, -1).join(" ");
-  if (Math.min(bodyA.length, bodyB.length) < 8) {
-    return false;
-  }
+  if (Math.min(bodyA.length, bodyB.length) < 8) return false;
 
-  for (let i = 0; i < a.length - 1; i += 1) {
+  for (let i = 0; i < a.length - 1; i++) {
     const tokenA = a[i];
     const tokenB = b[i];
     if (
       tokenA !== tokenB &&
       (Math.min(tokenA.length, tokenB.length) < 5 ||
-        DIGIT_RE.test(tokenA) ||
-        DIGIT_RE.test(tokenB))
+        /\d/.test(tokenA) ||
+        /\d/.test(tokenB))
     ) {
       return false;
     }
@@ -196,32 +206,24 @@ function isNearby(left: string, right: string): boolean {
   const suffixCost =
     formA !== undefined && formA === formB
       ? 0
-      : osaDistance(lastA, lastB, limit);
-  if (suffixCost > limit) {
-    return false;
-  }
+      : osaDistance(a[a.length - 1], b[b.length - 1], limit);
+  if (suffixCost > limit) return false;
+
   return osaDistance(bodyA, bodyB, limit - suffixCost) + suffixCost <= limit;
 }
 
-/**
- * Bounded Optimal String Alignment distance (includes adjacent transpositions).
- */
 function osaDistance(a: string, b: string, limit: number): number {
-  if (a === b) {
-    return 0;
-  }
-  if (Math.abs(a.length - b.length) > limit) {
-    return limit + 1;
-  }
+  if (a === b) return 0;
+  if (Math.abs(a.length - b.length) > limit) return limit + 1;
 
   let beforePrev = new Array<number>(b.length + 1).fill(0);
-  let prev = Array.from({ length: b.length + 1 }, (_, idx) => idx);
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
 
-  for (let i = 1; i <= a.length; i += 1) {
+  for (let i = 1; i <= a.length; i++) {
     const curr = new Array<number>(b.length + 1).fill(0);
     curr[0] = i;
     let rowMin = i;
-    for (let j = 1; j <= b.length; j += 1) {
+    for (let j = 1; j <= b.length; j++) {
       const cost = a[i - 1] === b[j - 1] ? 0 : 1;
       let best = Math.min(curr[j - 1] + 1, prev[j] + 1, prev[j - 1] + cost);
       if (
@@ -233,16 +235,14 @@ function osaDistance(a: string, b: string, limit: number): number {
         best = Math.min(best, beforePrev[j - 2] + 1);
       }
       curr[j] = best;
-      if (best < rowMin) {
-        rowMin = best;
-      }
+      rowMin = Math.min(rowMin, best);
     }
-    if (rowMin > limit) {
-      return limit + 1;
-    }
+    if (rowMin > limit) return limit + 1;
     beforePrev = prev;
     prev = curr;
   }
 
   return prev[b.length];
 }
+
+export { LEGAL_SUFFIX };

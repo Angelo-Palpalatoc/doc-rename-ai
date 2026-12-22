@@ -1,7 +1,7 @@
 import { normalizeCompanyName, resolveCompanyMatch } from "../src/lib/matcher";
 
 export function score(extraction, expected) {
-  const match = resolveCompanyMatch(extraction.text, []);
+  const match = resolveCompanyMatch(extraction.text, [], extraction.blocks);
   if (match.ambiguous) return "ambiguous";
   if (!match.suggestedName) return "missing";
   return normalizeCompanyName(match.suggestedName) === normalizeCompanyName(expected)
