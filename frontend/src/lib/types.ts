@@ -16,6 +16,7 @@ export interface AnalyzeDocumentResponse {
   original_filename: string;
   extension: string;
   sha256: string;
+  document_date: string | null;
   size_bytes: number;
   page_count: number;
   ocr_source: "pdf_text" | "rapidocr" | "hybrid";

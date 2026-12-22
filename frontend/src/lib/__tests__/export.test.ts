@@ -1,6 +1,6 @@
 import { unzipSync } from "fflate";
-import { expect, it } from "vitest";
-import { buildRenamedZip } from "../export";
+import { expect, it, vi } from "vitest";
+import { buildRenamedZip, saveBatchToFolder } from "../export";
 
 it("builds a client-side ZIP with exact source bytes and (1), (2) collision suffixes", async () => {
   const bytesA = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31]);
@@ -30,4 +30,39 @@ it("builds a client-side ZIP with exact source bytes and (1), (2) collision suff
 
 it("rejects empty export batches", async () => {
   await expect(buildRenamedZip([])).rejects.toThrow("at least one");
+});
+
+it("uses identical date and duplicate handling for ZIP and folder exports", async () => {
+  const items = ["a", "b", "c", "d", "d"].map((sha256, index) => ({
+    file: new File([sha256], "scan.PDF"),
+    targetName: index === 1 ? "ACME" : "Acme.",
+    documentDate: index === 3 ? "2024-03-01" : "2024-02-29",
+    sha256,
+  }));
+  const expected = [
+    "Acme.pdf", "ACME - 2024-02-29.pdf", "Acme - 2024-02-29 (1).pdf",
+    "Acme - 2024-03-01.pdf", "Acme (1).pdf",
+  ];
+  const zip = await buildRenamedZip(items);
+  const entries = unzipSync(new Uint8Array(await zip.arrayBuffer()));
+  expect(Object.keys(entries)).toEqual(expected);
+  expect(new TextDecoder().decode(entries[expected[2]])).toBe("c");
+
+  const written: string[] = [];
+  vi.stubGlobal("window", {
+    showDirectoryPicker: async () => ({
+      getFileHandle: async (name: string) => ({
+        createWritable: async () => ({
+          write: async () => written.push(name),
+          close: async () => {},
+        }),
+      }),
+    }),
+  });
+  try {
+    await saveBatchToFolder(items);
+    expect(written).toEqual(expected);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

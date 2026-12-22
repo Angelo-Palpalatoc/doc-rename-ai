@@ -15,6 +15,7 @@ import {
   type LocalRuntimeTelemetry,
 } from "@/lib/api";
 import { saveBatchToFolder, supportsFolderExport } from "@/lib/export";
+import { allocateFilename } from "@/lib/rules";
 import { clearModelCache, getModelCacheStatus } from "@/lib/model-loader";
 import type { DocumentItem, HealthResponse } from "@/lib/types";
 
@@ -34,17 +35,28 @@ function makeId(): string {
     : `doc-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-function sanitizeFilename(stem: string, ext: string): string {
-  const cleaned = stem
-    .replace(/[<>:"/\\|?*\x00-\x1f]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .replace(/[. ]+$/, "");
-  if (!cleaned) return "";
-  const safe = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?$/i.test(cleaned)
-    ? `_${cleaned}`
-    : cleaned;
-  return `${safe}${ext}`;
+function exportItem(item: DocumentItem) {
+  return {
+    file: item.file,
+    targetName: item.editedName.trim(),
+    documentDate: item.isDuplicate ? null : item.analysis?.document_date,
+    sha256: item.analysis?.sha256,
+  };
+}
+
+function saveProposal(item: DocumentItem | null | undefined, history: HistoryEntry[]) {
+  if (!item?.analysis) return { filename: "", error: "" };
+  try {
+    const { targetName, documentDate } = exportItem(item);
+    const filename = allocateFilename(
+      targetName, item.analysis.extension, history.map(entry => entry.target),
+      history.some(entry => entry.sha256 === item.analysis?.sha256) ? null : documentDate,
+    );
+    return { filename, error: "" };
+  } catch (error) {
+    if (!(error instanceof Error)) throw error;
+    return { filename: "", error: error.message };
+  }
 }
 
 export default function HomePage() {
@@ -189,10 +201,7 @@ export default function HomePage() {
 
   const handleConfirmSingleSave = () => {
     if (!singleItem || !singleItem.analysis) return;
-    const target = sanitizeFilename(
-      singleItem.editedName,
-      singleItem.analysis.extension
-    );
+    const target = singleProposal;
     if (!target) return;
 
     triggerDownload(singleItem.file, target);
@@ -299,7 +308,7 @@ export default function HomePage() {
     const item = batchItems.find((i) => i.id === batchConfirmId);
     if (!item || !item.analysis) return;
 
-    const target = sanitizeFilename(item.editedName, item.analysis.extension);
+    const target = batchProposal.filename;
     if (!target) return;
 
     triggerDownload(item.file, target);
@@ -335,7 +344,7 @@ export default function HomePage() {
     setInlineError(null);
     try {
       const blob = await exportRenamedZip(
-        ready.map((i) => ({ file: i.file, targetName: i.editedName.trim() }))
+        ready.map(exportItem)
       );
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -363,7 +372,7 @@ export default function HomePage() {
     setInlineError(null);
     try {
       const saved = await saveBatchToFolder(
-        ready.map((i) => ({ file: i.file, targetName: i.editedName.trim() }))
+        ready.map(exportItem)
       );
       if (saved) {
         setSnackbarMessage(`✓ Saved ${saved.savedCount} files to folder`);
@@ -390,13 +399,11 @@ export default function HomePage() {
     }
   };
 
-  const singleExt = singleItem?.analysis?.extension || "";
-  const singleProposal = singleItem?.analysis
-    ? sanitizeFilename(singleItem.editedName, singleExt)
-    : "";
+  const { filename: singleProposal, error: singleNameError } = saveProposal(singleItem, history);
   const singleBusy = singleItem?.status === "analyzing";
   const batchCompletedCount = batchItems.filter((i) => i.approved).length;
   const batchConfirmItem = batchItems.find((i) => i.id === batchConfirmId);
+  const batchProposal = saveProposal(batchConfirmItem, history);
 
   const companyListRow = (
     <div className="flex items-center justify-between gap-3 py-1">
@@ -758,7 +765,7 @@ export default function HomePage() {
                       <div className="min-w-0 flex-1">
                         <p className="text-[11px] text-[#536477]">File name</p>
                         <p className="truncate text-sm font-medium text-[#162B43]">
-                          {singleProposal || "Enter a company name"}
+                          {singleProposal || singleNameError}
                         </p>
                       </div>
 
@@ -1084,7 +1091,7 @@ export default function HomePage() {
               Is the company name correct?
             </h3>
             <p className="text-sm font-medium text-[#162B43]">
-              {batchConfirmItem.editedName}
+              {batchProposal.filename || batchProposal.error}
             </p>
             <div className="flex justify-end gap-2 pt-2">
               <button
@@ -1096,6 +1103,7 @@ export default function HomePage() {
               </button>
               <button
                 type="button"
+                disabled={!batchProposal.filename}
                 onClick={handleConfirmBatchSave}
                 className="rounded-full px-4 py-2 text-sm font-semibold text-[#0054A4] hover:bg-[#0054A4]/10"
               >

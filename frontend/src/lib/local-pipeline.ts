@@ -1,3 +1,4 @@
+import { extractDocumentDate } from "./date-extractor";
 import { classifyCompanyMatch, resolveCompanyMatch } from "./matcher";
 import { recognizeBitmap } from "./ocr/client";
 import type { Progress } from "./ocr/engine";
@@ -68,6 +69,7 @@ export async function analyzeDocumentLocal(
   }
   return {
     original_filename: file.name, extension, sha256, size_bytes: file.size,
+    document_date: extractDocumentDate(result.text, file.lastModified),
     page_count: result.page_count, ocr_source: result.source,
     suggested_name: match.suggestedName, safe_filename: safeFilename,
     ...classifyCompanyMatch(match), ambiguous: match.ambiguous, evidence: match.evidence,

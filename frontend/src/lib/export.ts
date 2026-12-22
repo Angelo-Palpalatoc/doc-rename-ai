@@ -3,6 +3,8 @@ import { allocateFilename } from "./rules";
 export interface ExportItem {
   file: File;
   targetName: string;
+  documentDate?: string | null;
+  sha256?: string;
 }
 
 interface DirectoryPickerWindow extends Window {
@@ -19,6 +21,20 @@ function getExtension(filename: string): string {
   return match[0].toLowerCase();
 }
 
+export function planExportNames(items: readonly ExportItem[]): string[] {
+  const allocated: string[] = [];
+  const seen = new Set<string>();
+  for (const item of items) {
+    const duplicate = item.sha256 && seen.has(item.sha256);
+    allocated.push(allocateFilename(
+      item.targetName, getExtension(item.file.name), allocated,
+      duplicate ? null : item.documentDate,
+    ));
+    if (item.sha256) seen.add(item.sha256);
+  }
+  return allocated;
+}
+
 /**
  * Package approved files into a ZIP archive completely client-side,
  * preserving exact original file bytes with deterministic (1), (2) collision suffixes.
@@ -28,13 +44,11 @@ export async function buildRenamedZip(items: readonly ExportItem[]): Promise<Blo
     throw new Error("Select at least one analyzed file to export.");
   }
   const { zipSync } = await import("fflate");
-  const allocated: string[] = [];
   const entries: Record<string, Uint8Array> = {};
 
-  for (const item of items) {
-    const ext = getExtension(item.file.name);
-    const finalName = allocateFilename(item.targetName, ext, allocated);
-    allocated.push(finalName);
+  const allocated = planExportNames(items);
+  for (const [index, item] of items.entries()) {
+    const finalName = allocated[index];
     const buffer = await item.file.arrayBuffer();
     entries[finalName] = new Uint8Array(buffer);
   }
@@ -79,11 +93,9 @@ export async function saveBatchToFolder(
     throw err;
   }
 
-  const allocated: string[] = [];
-  for (const item of items) {
-    const ext = getExtension(item.file.name);
-    const finalName = allocateFilename(item.targetName, ext, allocated);
-    allocated.push(finalName);
+  const allocated = planExportNames(items);
+  for (const [index, item] of items.entries()) {
+    const finalName = allocated[index];
 
     const fileHandle = await dirHandle.getFileHandle(finalName, { create: true });
     const writable = await fileHandle.createWritable();

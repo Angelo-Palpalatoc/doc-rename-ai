@@ -1,3 +1,5 @@
+import { isDocumentDate } from "./date-extractor";
+
 const CERTIFY_ANCHOR = /this\s+is\s+to\s+certify\s+that\s*[:.,-]*\s*/gi;
 const ARTICLES_ANCHOR =
   /articles\s+of\s+(?:incorporation|partnership)(?:\s+(?:and|&)\s+by[\s-]*laws)?\s+of\s*[:.,-]*\s*/gi;
@@ -301,15 +303,22 @@ export function safeStem(name: string): string {
 export function allocateFilename(
   name: string,
   extension: string,
-  existing: Iterable<string>
+  existing: Iterable<string>,
+  documentDate?: string | null,
 ): string {
-  const stem = safeStem(name);
+  let stem = safeStem(name);
   if (!extension.startsWith(".") || !/^[a-z0-9]+$/i.test(extension.slice(1))) {
     throw new Error("Unsupported file extension.");
+  }
+  if (documentDate != null && !isDocumentDate(documentDate)) {
+    throw new Error("Invalid document date.");
   }
   const occupied = new Set<string>();
   for (const item of existing) {
     occupied.add(item.toLowerCase());
+  }
+  if (documentDate && occupied.has((stem + extension).toLowerCase())) {
+    stem += ` - ${documentDate}`;
   }
   for (let index = 0; index < 100_000; index += 1) {
     const proposal =

@@ -1,4 +1,4 @@
-import { buildRenamedZip } from "./export";
+import { buildRenamedZip, type ExportItem } from "./export";
 import { analyzeDocumentLocal } from "./local-pipeline";
 import type { Progress, Provider } from "./ocr/engine";
 import { safeStem } from "./rules";
@@ -146,7 +146,7 @@ export async function analyzeDocument(
 }
 
 export async function exportRenamedZip(
-  items: { file: File; targetName: string }[],
+  items: ExportItem[],
 ): Promise<Blob> {
   return buildRenamedZip(items);
 }
