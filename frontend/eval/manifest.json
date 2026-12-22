@@ -42,11 +42,11 @@
     "expected_name": "Philippine Estates Corporation"
   },
   {
-    "id": "sccp-2024",
+    "id": "pse-2024",
     "category": "general_information_sheet",
     "url": "https://documents.pse.com.ph/wp-content/uploads/sites/4/2024/08/2024-General-Information-Sheet.pdf",
     "page": 2,
-    "expected_name": "Securities Clearing Corporation of the Philippines"
+    "expected_name": "The Philippine Stock Exchange, Inc."
   },
   {
     "id": "aws-invoice",

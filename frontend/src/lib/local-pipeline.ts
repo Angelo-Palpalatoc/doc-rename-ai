@@ -56,7 +56,7 @@ export async function analyzeDocumentLocal(
       bitmap.close();
     }
   }
-  const match = resolveCompanyMatch(result.text, companies);
+  const match = resolveCompanyMatch(result.text, companies, result.blocks);
   let safeFilename = null;
   if (match.suggestedName) {
     try {

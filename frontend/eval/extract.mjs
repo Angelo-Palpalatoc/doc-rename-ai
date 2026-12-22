@@ -25,7 +25,6 @@ export async function extractPage(bytes, page, recognize) {
     },
   };
   const extraction = await extractPdf(Uint8Array.from(bytes).buffer, recognize, undefined, adapter);
-  for (const block of extraction.blocks) block.page = page;
   return extraction;
 }
 
