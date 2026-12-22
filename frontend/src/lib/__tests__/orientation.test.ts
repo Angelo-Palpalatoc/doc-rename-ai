@@ -43,3 +43,12 @@ it("stops at 15 non-whitespace characters and releases failed retries", async ()
   await expect(readOrientations(original, scan)).rejects.toThrow("OCR failed");
   expect(close).toHaveBeenCalledOnce();
 });
+
+it("keeps the original scan when OffscreenCanvas is unavailable", async () => {
+  vi.stubGlobal("OffscreenCanvas", undefined);
+  vi.stubGlobal("createImageBitmap", vi.fn());
+  const result = { text: "short", blocks: [] };
+  const scan = vi.fn().mockResolvedValue(result);
+  await expect(readOrientations(original, scan)).resolves.toBe(result);
+  expect(scan).toHaveBeenCalledOnce();
+});

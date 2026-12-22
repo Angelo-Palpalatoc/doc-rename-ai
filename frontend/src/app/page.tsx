@@ -15,7 +15,7 @@ import {
   type LocalRuntimeTelemetry,
 } from "@/lib/api";
 import { saveBatchToFolder, supportsFolderExport } from "@/lib/export";
-import { clearCompanies, loadCompanies, rememberCompany } from "@/lib/company-memory";
+import { clearCompanies, confirmedCompany, loadCompanies, rememberCompany } from "@/lib/company-memory";
 import { allocateFilename } from "@/lib/rules";
 import { clearModelCache, getModelCacheStatus } from "@/lib/model-loader";
 import type { DocumentItem, HealthResponse } from "@/lib/types";
@@ -60,6 +60,21 @@ function saveProposal(item: DocumentItem | null | undefined, history: HistoryEnt
   }
 }
 
+function CompanyConfirmation({ suggestion }: { suggestion?: string | null }) {
+  return (
+    <div className="space-y-2 text-sm text-[#162B43]">
+      <label className="block">
+        Company name for local memory
+        <input name="company" defaultValue={suggestion ?? ""} maxLength={180}
+          className="mt-1 w-full rounded-lg border p-2" />
+      </label>
+      <label>
+        <input type="checkbox" name="confirmed" /> I confirm this company name and want to remember it in this browser
+      </label>
+    </div>
+  );
+}
+
 export default function HomePage() {
   const [screen, setScreen] = useState<AppScreen>("HOME");
   const [health, setHealth] = useState<HealthResponse | null>(null);
@@ -80,10 +95,14 @@ export default function HomePage() {
     }
   };
 
-  const remember = (name: string) => updateMemory(
-    () => rememberCompany(name),
-    "Could not remember this name. Check browser storage or clear saved names."
-  );
+  const remember = (form: HTMLFormElement) => {
+    const name = confirmedCompany(new FormData(form));
+    if (!name) return;
+    updateMemory(
+      () => rememberCompany(name),
+      "Could not remember this name. Check browser storage or clear saved names."
+    );
+  };
 
   // Optional company registry
   const [companies, setCompanies] = useState<string[]>([]);
@@ -219,13 +238,14 @@ export default function HomePage() {
     URL.revokeObjectURL(url);
   };
 
-  const handleConfirmSingleSave = () => {
+  const handleConfirmSingleSave = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
     if (!singleItem || !singleItem.analysis) return;
     const target = singleProposal;
     if (!target) return;
 
     triggerDownload(singleItem.file, target);
-    remember(singleItem.editedName);
+    remember(event.currentTarget);
     setHistory((prev) => [
       {
         id: makeId(),
@@ -325,7 +345,8 @@ export default function HomePage() {
     }
   };
 
-  const handleConfirmBatchSave = () => {
+  const handleConfirmBatchSave = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
     if (!batchConfirmId) return;
     const item = batchItems.find((i) => i.id === batchConfirmId);
     if (!item || !item.analysis) return;
@@ -334,7 +355,7 @@ export default function HomePage() {
     if (!target) return;
 
     triggerDownload(item.file, target);
-    remember(item.editedName);
+    remember(event.currentTarget);
     setHistory((prev) => [
       {
         id: makeId(),
@@ -1082,7 +1103,7 @@ export default function HomePage() {
       {/* Single Save Confirmation Dialog (mirrors lines 461-474) */}
       {singleConfirmOpen && singleItem && singleItem.analysis && (
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/45 p-4">
-          <div className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-xl space-y-4">
+          <form onSubmit={handleConfirmSingleSave} className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-xl space-y-4">
             <h3 className="text-lg font-semibold text-[#162B43]">
               Is the company name correct?
             </h3>
@@ -1102,6 +1123,7 @@ export default function HomePage() {
                 </p>
               </div>
             </div>
+            <CompanyConfirmation suggestion={singleItem.analysis?.suggested_name} />
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
@@ -1114,27 +1136,27 @@ export default function HomePage() {
                 Edit name
               </button>
               <button
-                type="button"
-                onClick={handleConfirmSingleSave}
+                type="submit"
                 className="rounded-full px-4 py-2 text-sm font-semibold text-[#0054A4] hover:bg-[#0054A4]/10"
               >
                 Yes, save
               </button>
             </div>
-          </div>
+          </form>
         </div>
       )}
 
       {/* Batch Save Confirmation Dialog (mirrors lines 115-121) */}
       {batchConfirmItem && (
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/45 p-4">
-          <div className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-xl space-y-4">
+          <form onSubmit={handleConfirmBatchSave} className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-xl space-y-4">
             <h3 className="text-lg font-semibold text-[#162B43]">
               Is the company name correct?
             </h3>
             <p className="text-sm font-medium text-[#162B43]">
               {batchProposal.filename || batchProposal.error}
             </p>
+            <CompanyConfirmation suggestion={batchConfirmItem.analysis?.suggested_name} />
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
@@ -1144,15 +1166,14 @@ export default function HomePage() {
                 Edit name
               </button>
               <button
-                type="button"
+                type="submit"
                 disabled={!batchProposal.filename}
-                onClick={handleConfirmBatchSave}
                 className="rounded-full px-4 py-2 text-sm font-semibold text-[#0054A4] hover:bg-[#0054A4]/10"
               >
                 Yes, save
               </button>
             </div>
-          </div>
+          </form>
         </div>
       )}
 

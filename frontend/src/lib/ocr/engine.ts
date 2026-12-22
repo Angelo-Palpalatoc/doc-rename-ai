@@ -117,6 +117,7 @@ export async function readOrientations(bitmap: ImageBitmap, scan: (image: ImageB
   let best = await scan(bitmap);
   if (/^(?:\s*\S){15}/u.test(best.text)) return best;
   // Some canvas adapters support pixel reads but cannot produce bitmaps.
+  if (typeof OffscreenCanvas === "undefined") return best;
   if (!OffscreenCanvas.prototype.transferToImageBitmap && typeof createImageBitmap !== "function") return best;
   let score = yieldScore(best.text);
   for (const turns of [1, 2, 3]) {

@@ -31,3 +31,8 @@ export function rememberCompany(value: string): string[] {
 export function clearCompanies() {
   localStorage.removeItem(KEY);
 }
+
+export function confirmedCompany(form: FormData): string | null {
+  const company = form.get("company");
+  return form.has("confirmed") && typeof company === "string" ? company.trim() || null : null;
+}

@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { clearCompanies, loadCompanies, rememberCompany } from "../company-memory";
+import { clearCompanies, confirmedCompany, loadCompanies, rememberCompany } from "../company-memory";
 import { classifyCompanyMatch, resolveCompanyMatch } from "../matcher";
 import { analyzeDocument } from "../api";
 import { analyzeDocumentLocal } from "../local-pipeline";
@@ -54,4 +54,13 @@ it("uses a low-confidence organization span only after earlier stages abstain", 
   for (const text of ["Employer:\fNorthwind Logistics", "Buyer: Northwind Logistics", "Terms of Services", "Prepared by: Jane Doe"]) {
     expect(resolveCompanyMatch(text, []).suggestedName).toBeNull();
   }
+});
+
+it("excludes unconfirmed suggestions and filename text from download memory", () => {
+  const form = new FormData();
+  form.set("filename", "Northwind Logistics - 2026.pdf");
+  form.set("company", " Northwind Logistics ");
+  expect(confirmedCompany(form)).toBeNull();
+  form.set("confirmed", "on");
+  expect(confirmedCompany(form)).toBe("Northwind Logistics");
 });
