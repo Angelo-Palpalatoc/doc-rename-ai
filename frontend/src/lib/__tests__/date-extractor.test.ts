@@ -34,3 +34,10 @@ it("uses only a valid UTC fallback when the text has no date", () => {
   expect(extractDocumentDate("2014-08-03", fallback)).toBe("2014-08-03");
   expect(extractDocumentDate("", NaN)).toBeNull();
 });
+
+it("limits years only for dates extracted from text", () => {
+  expect(extractDocumentDate("1899-01-01", Date.UTC(2101, 0, 1))).toBe("2101-01-01");
+  expect(extractDocumentDate("", Date.UTC(1899, 0, 1))).toBe("1899-01-01");
+  expect(extractDocumentDate("", 8.64e15)).toBe("+275760-09-13");
+  expect(extractDocumentDate("", 8.64e15 + 1)).toBeNull();
+});

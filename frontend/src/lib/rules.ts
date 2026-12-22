@@ -310,14 +310,14 @@ export function allocateFilename(
   if (!extension.startsWith(".") || !/^[a-z0-9]+$/i.test(extension.slice(1))) {
     throw new Error("Unsupported file extension.");
   }
+  if (documentDate != null && !isDocumentDate(documentDate)) {
+    throw new Error("Invalid document date.");
+  }
   const occupied = new Set<string>();
   for (const item of existing) {
     occupied.add(item.toLowerCase());
   }
   if (documentDate && occupied.has((stem + extension).toLowerCase())) {
-    if (!isDocumentDate(documentDate)) {
-      throw new Error("Invalid document date.");
-    }
     stem += ` - ${documentDate}`;
   }
   for (let index = 0; index < 100_000; index += 1) {

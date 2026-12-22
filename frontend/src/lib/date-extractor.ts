@@ -17,7 +17,12 @@ function plausibleYear(year: number) {
 }
 
 export function isDocumentDate(value: string): boolean {
-  return /^\d{4}-\d{2}-\d{2}$/.test(value) && parseDate(value) === value;
+  if (!/^(?:\d{4}|[+-]\d{6})-\d{2}-\d{2}$/.test(value)) return false;
+  return utcDate(new Date(value)) === value;
+}
+
+function utcDate(date: Date): string | null {
+  return Number.isFinite(date.getTime()) ? date.toISOString().split("T")[0] : null;
 }
 
 function parseDate(value: string): string | null {
@@ -59,7 +64,5 @@ export function extractDocumentDate(text: string, fallbackMs?: number): string |
     first ??= date;
   }
   if (first || fallbackMs === undefined) return first;
-  const fallback = new Date(fallbackMs);
-  const year = fallback.getUTCFullYear();
-  return plausibleYear(year) ? fallback.toISOString().slice(0, 10) : null;
+  return utcDate(new Date(fallbackMs));
 }
