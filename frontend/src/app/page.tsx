@@ -16,7 +16,7 @@ import {
 } from "@/lib/api";
 import { saveBatchToFolder, supportsFolderExport } from "@/lib/export";
 import { clearCompanies, confirmedCompany, loadCompanies, rememberCompany } from "@/lib/company-memory";
-import { editStats, reviewReasons } from "@/lib/review";
+import { editStats, reviewReasons, wasHumanEdited } from "@/lib/review";
 import { allocateFilename } from "@/lib/rules";
 import { clearModelCache, getModelCacheStatus } from "@/lib/model-loader";
 import type { DocumentItem, HealthResponse } from "@/lib/types";
@@ -37,13 +37,15 @@ function makeId(): string {
     : `doc-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-function exportItem(item: DocumentItem) {
+function exportItem(item: DocumentItem, approvedAt?: string) {
   return {
     file: item.file,
     analysis: item.analysis,
     targetName: item.editedName.trim(),
     documentDate: item.isDuplicate ? null : item.analysis?.document_date,
     sha256: item.analysis?.sha256,
+    wasHumanEdited: wasHumanEdited(item.editedName, item.analysis?.suggested_name),
+    approvedAt: approvedAt ?? new Date().toISOString(),
   };
 }
 
@@ -413,8 +415,9 @@ export default function HomePage() {
     setBatchExporting(true);
     setInlineError(null);
     try {
+      const exportedAt = new Date().toISOString();
       const blob = await exportRenamedZip(
-        ready.map(exportItem), { includeAuditManifest }
+        ready.map(item => exportItem(item, exportedAt)), { includeAuditManifest }
       );
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -441,8 +444,9 @@ export default function HomePage() {
     setBatchSavingFolder(true);
     setInlineError(null);
     try {
+      const exportedAt = new Date().toISOString();
       const saved = await saveBatchToFolder(
-        ready.map(exportItem), { includeAuditManifest }
+        ready.map(item => exportItem(item, exportedAt)), { includeAuditManifest }
       );
       if (saved) {
         setSnackbarMessage(`✓ Saved ${saved.savedCount} files to folder`);

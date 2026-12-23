@@ -69,16 +69,17 @@ it("uses identical date and duplicate handling for ZIP and folder exports", asyn
 });
 
 it("opts into the same collision-resolved manifest in ZIP and folder without counting it as a document", async () => {
-  const items = ["first", "second"].map(name => ({
+  const items = ["first", "second"].map((name, i) => ({
     file: new File([name], name + ".pdf"), targetName: "Acme", sha256: name,
+    wasHumanEdited: i === 1, approvedAt: i === 1 ? "2026-12-23T09:00:00.000Z" : null,
   }));
   const options = { includeAuditManifest: true };
   const zip = await buildRenamedZip(items, options);
   const entries = unzipSync(new Uint8Array(await zip.arrayBuffer()));
   const manifest = entries["audit_manifest.json"];
   expect(JSON.parse(new TextDecoder().decode(manifest)).files).toMatchObject([
-    { original_filename: "first.pdf", final_filename: "Acme.pdf", sha256: "first" },
-    { original_filename: "second.pdf", final_filename: "Acme (1).pdf", sha256: "second" },
+    { original_filename: "first.pdf", final_filename: "Acme.pdf", sha256: "first", was_human_edited: false, approved_at: null },
+    { original_filename: "second.pdf", final_filename: "Acme (1).pdf", sha256: "second", was_human_edited: true, approved_at: "2026-12-23T09:00:00.000Z" },
   ]);
   const written = new Map<string, Uint8Array>();
   vi.stubGlobal("window", {

@@ -17,8 +17,8 @@ function row(fields: Partial<AnalyzeDocumentResponse> = {}, editedName = "Acme")
 }
 
 it("flags uncertain results and errors without treating pending files as reviewed", () => {
-  expect(reviewReasons(row({ confidence: 0.8 }))).toEqual([]);
-  expect(reviewReasons(row({ confidence: 0.79 }))).toContain("Uncertain match");
+  expect(reviewReasons(row({ confidence: 0.9 }))).toEqual([]);
+  expect(reviewReasons(row({ confidence: 0.89 }))).toContain("Uncertain match");
   expect(reviewReasons(row({ method: "needs_review" }))).toContain("Uncertain match");
   expect(reviewReasons(row({ low_ocr_quality: true, ambiguous: true, suggested_name: null })))
     .toEqual(["Low OCR quality", "Multiple matches", "Missing name"]);
