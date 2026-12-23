@@ -11,13 +11,15 @@ export interface ExportItem {
   documentDate?: string | null;
   sha256?: string;
   analysis?: AnalyzeDocumentResponse;
+  wasHumanEdited?: boolean;
+  approvedAt?: string | null;
 }
 
 const MANIFEST = "audit_manifest.json";
 
 // Explicit allowlist keeps document excerpts, LLM reasoning and file data out of the audit.
 function auditManifest(items: readonly ExportItem[], filenames: readonly string[]) {
-  const files = items.map(({ file, analysis, sha256, documentDate }, index) => ({
+  const files = items.map(({ file, targetName, analysis, sha256, documentDate, wasHumanEdited, approvedAt }, index) => ({
     original_filename: file.name,
     final_filename: filenames[index],
     sha256: sha256 ?? analysis?.sha256 ?? null,
@@ -29,6 +31,9 @@ function auditManifest(items: readonly ExportItem[], filenames: readonly string[
     ocr_confidence: analysis?.ocr_confidence ?? null,
     low_ocr_quality: analysis?.low_ocr_quality ?? null,
     evidence_grounding: analysis?.evidence_grounding ?? [],
+    was_human_edited:
+      wasHumanEdited ?? (analysis ? targetName.trim() !== (analysis.suggested_name ?? "").trim() : false),
+    approved_at: approvedAt ?? null,
   }));
   return new TextEncoder().encode(JSON.stringify({ version: 1, files }, null, 2));
 }

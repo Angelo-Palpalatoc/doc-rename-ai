@@ -1,7 +1,7 @@
 import { unzipSync } from "fflate";
 import { buildRenamedZip } from "../export";
 import { afterEach, expect, it, vi } from "vitest";
-import { extractPdf, pdfBlock, renderScale } from "../ocr/pdf-extract";
+import { extractPdf, pdfBlock, renderPdfPreview, renderScale } from "../ocr/pdf-extract";
 import { decodeCtc, detectBoxes, detectorSize, normalize } from "../ocr/ppocr";
 import { analyzeDocumentLocal } from "../local-pipeline";
 import { recognizeBitmap } from "../ocr/client";
@@ -36,7 +36,7 @@ function fixture(lengths: number[], images = false) {
     text: "scan", blocks: [{ page: 1, text: "scan", x: 0, y: 0, width: 1, height: 1 }],
   }));
   const run = () => extractPdf(new ArrayBuffer(1), ocr, undefined, api);
-  return { run, ocr, cleanup, destroy, close, canvas, render, task };
+  return { api, run, ocr, cleanup, destroy, close, canvas, render, task };
 }
 
 it("caps embedded pages without loading OCR and retains the full count", async () => {
@@ -157,4 +157,26 @@ it("keeps weak OCR separate from an exact company match through audit export", a
     final_filename: "Reviewed.jpg", sha256: analysis.sha256, confidence: analysis.confidence,
     low_ocr_quality: true, ocr_confidence: .64, evidence_grounding: analysis.evidence_grounding,
   });
+});
+
+it("renders only the one-based evidence page and leaves its canvas intact", async () => {
+  const f = fixture([60, 60]);
+  const getPage = vi.spyOn(await f.task.promise, "getPage");
+  const canvas = document.createElement("canvas");
+  await renderPdfPreview(new File(["pdf"], "test.pdf"), 2, canvas, new AbortController().signal, f.api);
+  expect(getPage).toHaveBeenCalledExactlyOnceWith(2);
+  expect(f.render).toHaveBeenCalledOnce();
+  expect(canvas).toMatchObject({ width: 600, height: 800 });
+  expect(f.cleanup).toHaveBeenCalledOnce();
+  expect(f.destroy).toHaveBeenCalledOnce();
+  expect(f.api.GlobalWorkerOptions.workerSrc).toMatch(/^\/ort\/pdfjs-dist-/);
+});
+
+it("releases the PDF and propagates rendering failures for full PDF fallback", async () => {
+  const f = fixture([60]);
+  f.render.mockImplementationOnce(() => { throw new Error("render failed"); });
+  await expect(renderPdfPreview(new File(["pdf"], "test.pdf"), 1, document.createElement("canvas"),
+    new AbortController().signal, f.api)).rejects.toThrow("render failed");
+  expect(f.cleanup).toHaveBeenCalledOnce();
+  expect(f.destroy).toHaveBeenCalledOnce();
 });
