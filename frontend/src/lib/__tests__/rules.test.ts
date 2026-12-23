@@ -166,3 +166,7 @@ it("extracts company from Secretary Certificate when OCR drops space in heading"
   const text = "SECRETARY'SCERTIFICATE\nI, ATTY. MARIA CRUZ, Assistant Corporate Secretary of ABC SOLUTIONS INC.(the \"Corporation),\nDO HEREBY CERTIFY THAT:";
   expect(extractCandidates(text)).toContain("ABC SOLUTIONS INC.");
 });
+
+it("does not split INCORPORATION into IN CORPORATION", () => {
+  expect(separateFusedLegalSuffix("CERTIFICATEOFINCORPORATION")).toBe("CERTIFICATEOFINCORPORATION");
+});

@@ -28,6 +28,7 @@ export const LEGAL_SUFFIX =
 
 // Only repair a terminal uppercase form. Short forms like CO and AG also end ordinary words.
 export function separateFusedLegalSuffix(value: string): string {
+  if (/INCORPORATION\.?\s*$/.test(value)) return value;
   return value.replace(
     /([A-Z]{3})(INCORPORATED|CORPORATION|COMPANY|LIMITED|PARTNERSHIP|INC|CORP|LTD|OPC|LLC|LLP|GMBH)(?=\.?\s*$)/,
     "$1 $2",

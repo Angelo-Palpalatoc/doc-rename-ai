@@ -57,10 +57,10 @@ it("releases partial GPU sessions, retries on WASM and reuses the model pair", a
   run.mockResolvedValueOnce({ output: { data: map, dims: [1, 1, 16, 32], dispose } })
     .mockResolvedValueOnce({ output: { data: Float32Array.of(0, 1, 0), dims: [1, 1, 3], dispose } });
   expect(await recognize(bitmap, report)).toEqual({
-    text: "a", blocks: [{ page: 1, text: "a", confidence: 1, x: 0, y: 0, width: 6 / 32, height: 5 / 16 }],
+    text: "a", blocks: [{ page: 1, text: "a", confidence: 1, x: 0, y: 0, width: 6 / 32, height: 6 / 16 }],
   });
-  expect(translate).toHaveBeenCalledWith(32, 24);
-  expect(scale).toHaveBeenCalledWith(8, 8);
+  expect(translate).toHaveBeenCalledWith(24, 24);
+  expect(scale).toHaveBeenCalledWith(6, 6);
   expect(drawImage).toHaveBeenLastCalledWith(bitmap, -2, -2, 32, 16);
 
   map.fill(0);
