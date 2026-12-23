@@ -132,3 +132,8 @@ it("rejects invalid document dates with or without a collision", () => {
       .toThrow("Invalid document date");
   }
 });
+
+it("extracts company from Secretary Certificate when OCR drops space in heading", () => {
+  const text = "SECRETARY'SCERTIFICATE\nI, ATTY. MARIA CRUZ, Assistant Corporate Secretary of ABC SOLUTIONS INC.(the \"Corporation),\nDO HEREBY CERTIFY THAT:";
+  expect(extractCandidates(text)).toContain("ABC SOLUTIONS INC.");
+});
