@@ -47,8 +47,9 @@ function getExtension(filename: string): string {
   return match[0].toLowerCase();
 }
 
-export function planExportNames(items: readonly ExportItem[]): string[] {
-  const allocated: string[] = [];
+export function planExportNames(items: readonly ExportItem[], options: ExportOptions = {}): string[] {
+  const allocated = options.includeAuditManifest ? [MANIFEST] : [];
+  const reservedCount = allocated.length;
   const seen = new Set<string>();
   for (const item of items) {
     const duplicate = item.sha256 && seen.has(item.sha256);
@@ -58,7 +59,7 @@ export function planExportNames(items: readonly ExportItem[]): string[] {
     ));
     if (item.sha256) seen.add(item.sha256);
   }
-  return allocated;
+  return allocated.slice(reservedCount);
 }
 
 /**
@@ -72,7 +73,7 @@ export async function buildRenamedZip(items: readonly ExportItem[], options: Exp
   const { zipSync } = await import("fflate");
   const entries: Record<string, Uint8Array> = {};
 
-  const allocated = planExportNames(items);
+  const allocated = planExportNames(items, options);
   for (const [index, item] of items.entries()) {
     const finalName = allocated[index];
     const buffer = await item.file.arrayBuffer();
@@ -122,7 +123,7 @@ export async function saveBatchToFolder(
     throw err;
   }
 
-  const allocated = planExportNames(items);
+  const allocated = planExportNames(items, options);
   const manifest = options.includeAuditManifest ? auditManifest(items, allocated) : null;
   if (manifest) {
     try {

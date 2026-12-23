@@ -1,6 +1,7 @@
 import { unzipSync } from "fflate";
 import { expect, it, vi } from "vitest";
-import { buildRenamedZip, saveBatchToFolder } from "../export";
+import { buildRenamedZip, planExportNames, saveBatchToFolder } from "../export";
+import * as rules from "../rules";
 
 it("builds a client-side ZIP with exact source bytes and (1), (2) collision suffixes", async () => {
   const bytesA = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31]);
@@ -99,5 +100,21 @@ it("opts into the same collision-resolved manifest in ZIP and folder without cou
     await expect(saveBatchToFolder(items, options)).rejects.toThrow("already exists");
   } finally {
     vi.unstubAllGlobals();
+  }
+});
+
+it("reserves the manifest before allocating document names only when requested", () => {
+  const items = [{ file: new File([], "input.pdf"), targetName: "audit_manifest" }];
+  const allocate = rules.allocateFilename;
+  const allocator = vi.spyOn(rules, "allocateFilename");
+  try {
+    // Simulate a future document format that can share the manifest extension.
+    allocator.mockImplementation((name, _extension, existing) =>
+      allocate(name, ".json", existing),
+    );
+    expect(planExportNames(items)).toEqual(["audit_manifest.json"]);
+    expect(planExportNames(items, { includeAuditManifest: true })).toEqual(["audit_manifest (1).json"]);
+  } finally {
+    allocator.mockRestore();
   }
 });
