@@ -1,3 +1,4 @@
+import { groundEvidence } from "./grounding";
 import { extractDocumentDate } from "./date-extractor";
 import { classifyCompanyMatch, resolveCompanyMatch } from "./matcher";
 import { recognizeBitmap } from "./ocr/client";
@@ -73,6 +74,7 @@ export async function analyzeDocumentLocal(
     page_count: result.page_count, ocr_source: result.source,
     suggested_name: match.suggestedName, safe_filename: safeFilename,
     ...classifyCompanyMatch(match), ambiguous: match.ambiguous, evidence: match.evidence,
+    ...groundEvidence(result.blocks, match.evidence),
     ocr_excerpt: result.text.trim().replace(/\s+/g, " ").slice(0, 360),
     llm_used: false, llm_reasoning: null, latency_ms: Math.round(performance.now() - started),
   };

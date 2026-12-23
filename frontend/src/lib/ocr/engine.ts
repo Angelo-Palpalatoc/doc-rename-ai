@@ -1,7 +1,7 @@
 import type { Recognition, TextBlock } from "./types";
 import { loadRuntime } from "./runtime";
 import { loadOcrModels, type ModelLoadProgress } from "../model-loader";
-import { decodeCtc, detectBoxes, detectorSize, normalize, type Box } from "./ppocr";
+import { decodeCtcWithConfidence, detectBoxes, detectorSize, normalize, type Box } from "./ppocr";
 
 export type Provider = "webgpu" | "wasm";
 export type Progress =
@@ -84,9 +84,9 @@ async function read(engine: Engine, bitmap: ImageBitmap, report: Report) {
     const result = await infer(engine, bitmap, {
       x: box.x * sx, y: box.y * sy, width: box.width * sx, height: box.height * sy,
     });
-    const text = decodeCtc(result.data, result.dims.at(-1)!, engine.dict);
+    const { text, confidence } = decodeCtcWithConfidence(result.data, result.dims.at(-1)!, engine.dict);
     if (text) blocks.push({
-      page: 1, text, x: box.x / width, y: box.y / height,
+      page: 1, text, confidence, x: box.x / width, y: box.y / height,
       width: box.width / width, height: box.height / height,
     });
     report({ stage: "recognition", completed: index + 1, total: boxes.length });
@@ -119,6 +119,7 @@ export async function readOrientations(bitmap: ImageBitmap, scan: (image: ImageB
   // Some canvas adapters support pixel reads but cannot produce bitmaps.
   if (typeof OffscreenCanvas === "undefined") return best;
   if (!OffscreenCanvas.prototype.transferToImageBitmap && typeof createImageBitmap !== "function") return best;
+  let winningTurns = 0;
   let score = yieldScore(best.text);
   for (const turns of [1, 2, 3]) {
     const rotated = await rotate(bitmap, turns);
@@ -127,11 +128,22 @@ export async function readOrientations(bitmap: ImageBitmap, scan: (image: ImageB
       const next = yieldScore(candidate.text);
       if (next > score) {
         best = candidate;
+        winningTurns = turns;
         score = next;
       }
     } finally {
       rotated.close();
     }
+  }
+  // Undo each clockwise quarter turn in normalized display coordinates.
+  if (winningTurns) {
+    best.blocks = best.blocks.map(block => {
+      let { x, y, width, height } = block;
+      for (let i = 0; i < winningTurns; i++) {
+        [x, y, width, height] = [y, Math.max(0, 1 - x - width), height, width];
+      }
+      return { ...block, x, y, width, height };
+    });
   }
   return best;
 }

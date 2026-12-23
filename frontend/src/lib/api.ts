@@ -1,4 +1,4 @@
-import { buildRenamedZip, type ExportItem } from "./export";
+import { buildRenamedZip, type ExportItem, type ExportOptions } from "./export";
 import { analyzeDocumentLocal } from "./local-pipeline";
 import type { Progress, Provider } from "./ocr/engine";
 import { safeStem } from "./rules";
@@ -121,6 +121,7 @@ export async function analyzeDocument(
           result.llm_reasoning = body.result.reasoning || null;
           if (body.result.company_name && body.result.confidence >= 0.55) {
             result.suggested_name = body.result.company_name.trim();
+            result.evidence_grounding = [];
             result.evidence = body.result.evidence_quote || result.evidence;
             result.confidence = Math.round(body.result.confidence * 100) / 100;
             result.method = "llm_fallback";
@@ -148,6 +149,7 @@ export async function analyzeDocument(
 
 export async function exportRenamedZip(
   items: ExportItem[],
+  options?: ExportOptions,
 ): Promise<Blob> {
-  return buildRenamedZip(items);
+  return buildRenamedZip(items, options);
 }

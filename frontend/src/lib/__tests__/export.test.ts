@@ -1,6 +1,7 @@
 import { unzipSync } from "fflate";
 import { expect, it, vi } from "vitest";
-import { buildRenamedZip, saveBatchToFolder } from "../export";
+import { buildRenamedZip, planExportNames, saveBatchToFolder } from "../export";
+import * as rules from "../rules";
 
 it("builds a client-side ZIP with exact source bytes and (1), (2) collision suffixes", async () => {
   const bytesA = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31]);
@@ -64,5 +65,56 @@ it("uses identical date and duplicate handling for ZIP and folder exports", asyn
     expect(written).toEqual(expected);
   } finally {
     vi.unstubAllGlobals();
+  }
+});
+
+it("opts into the same collision-resolved manifest in ZIP and folder without counting it as a document", async () => {
+  const items = ["first", "second"].map(name => ({
+    file: new File([name], name + ".pdf"), targetName: "Acme", sha256: name,
+  }));
+  const options = { includeAuditManifest: true };
+  const zip = await buildRenamedZip(items, options);
+  const entries = unzipSync(new Uint8Array(await zip.arrayBuffer()));
+  const manifest = entries["audit_manifest.json"];
+  expect(JSON.parse(new TextDecoder().decode(manifest)).files).toMatchObject([
+    { original_filename: "first.pdf", final_filename: "Acme.pdf", sha256: "first" },
+    { original_filename: "second.pdf", final_filename: "Acme (1).pdf", sha256: "second" },
+  ]);
+  const written = new Map<string, Uint8Array>();
+  vi.stubGlobal("window", {
+    showDirectoryPicker: async () => ({
+      getFileHandle: async (name: string, opts?: FileSystemGetFileOptions) => {
+        if (!opts?.create && !written.has(name)) throw new DOMException("missing", "NotFoundError");
+        return { createWritable: async () => ({
+          write: async (data: ArrayBuffer) => written.set(name, new Uint8Array(data)),
+          close: async () => {},
+        }) };
+      },
+    }),
+  });
+  try {
+    expect(await saveBatchToFolder(items, options)).toEqual({
+      savedCount: 2, filenames: ["Acme.pdf", "Acme (1).pdf"],
+    });
+    expect(written.get("audit_manifest.json")).toEqual(manifest);
+    await expect(saveBatchToFolder(items, options)).rejects.toThrow("already exists");
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("reserves the manifest before allocating document names only when requested", () => {
+  const items = [{ file: new File([], "input.pdf"), targetName: "audit_manifest" }];
+  const allocate = rules.allocateFilename;
+  const allocator = vi.spyOn(rules, "allocateFilename");
+  try {
+    // Simulate a future document format that can share the manifest extension.
+    allocator.mockImplementation((name, _extension, existing) =>
+      allocate(name, ".json", existing),
+    );
+    expect(planExportNames(items)).toEqual(["audit_manifest.json"]);
+    expect(planExportNames(items, { includeAuditManifest: true })).toEqual(["audit_manifest (1).json"]);
+  } finally {
+    allocator.mockRestore();
   }
 });

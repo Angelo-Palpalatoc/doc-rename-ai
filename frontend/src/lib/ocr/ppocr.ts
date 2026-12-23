@@ -84,19 +84,40 @@ export function detectBoxes(map: Float32Array, width: number, height: number): B
 }
 
 export function decodeCtc(scores: Float32Array, classes: number, dict: string[]) {
+  return decodeCtcWithConfidence(scores, classes, dict).text;
+}
+
+export function decodeCtcWithConfidence(scores: Float32Array, classes: number, dict: string[]) {
   const symbols = ["", ...dict];
   if (symbols.length + 1 === classes) symbols.push(" ");
   if (classes !== symbols.length || scores.length % classes) {
     throw new Error("Recognition model and dictionary do not match.");
   }
-  let previous = 0, text = "";
+  let previous = 0, text = "", total = 0, emitted = 0;
   for (let t = 0; t < scores.length; t += classes) {
     let best = 0;
-    for (let i = 1; i < classes; i++) {
-      if (scores[t + i] > scores[t + best]) best = i;
+    let sum = 0, bounded = true;
+    for (let i = 0; i < classes; i++) {
+      const value = scores[t + i];
+      if (!Number.isFinite(value)) throw new Error("Invalid OCR recognition score.");
+      if (value < 0 || value > 1) bounded = false;
+      sum += value;
+      if (value > scores[t + best]) best = i;
     }
-    if (best && best !== previous) text += symbols[best];
+    if (best && best !== previous) {
+      text += symbols[best];
+      emitted++;
+      const peak = scores[t + best];
+      // Preserve normalized model outputs. For logits, subtract the maximum before exp.
+      if (bounded && Math.abs(sum - 1) < 1e-5) {
+        total += peak;
+      } else {
+        let denominator = 0;
+        for (let i = 0; i < classes; i++) denominator += Math.exp(scores[t + i] - peak);
+        total += 1 / denominator;
+      }
+    }
     previous = best;
   }
-  return text.trim();
+  return { text: text.trim(), confidence: emitted ? total / emitted : 0 };
 }
