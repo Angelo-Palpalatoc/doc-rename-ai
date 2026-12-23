@@ -12,6 +12,15 @@ describe("rules.extractCandidates", () => {
     expect(extractCandidates(text)).toEqual(["NORTHSTAR LOGISTICS CORPORATION"]);
   });
 
+  it("recovers a missing c in the secretary role within the introduction", () => {
+    const text = [
+      "SECRETARY'S CERTIFICATE",
+      "Assistant Corporate Seretary of the HARBORLINE FOODS, INC.",
+      "RESOLVED that the Seretary of OTHER CORP. may sign.",
+    ].join("\n");
+    expect(extractCandidates(text)).toEqual(["HARBORLINE FOODS, INC."]);
+  });
+
   it("ignores bank mentioned in secretary certificate resolution", () => {
     const text = [
       "SECRETARY'S CERTIFICATE",
@@ -122,4 +131,9 @@ it("rejects invalid document dates with or without a collision", () => {
     expect(() => allocateFilename("Acme", ".pdf", ["Acme.pdf"], date))
       .toThrow("Invalid document date");
   }
+});
+
+it("extracts company from Secretary Certificate when OCR drops space in heading", () => {
+  const text = "SECRETARY'SCERTIFICATE\nI, ATTY. MARIA CRUZ, Assistant Corporate Secretary of ABC SOLUTIONS INC.(the \"Corporation),\nDO HEREBY CERTIFY THAT:";
+  expect(extractCandidates(text)).toContain("ABC SOLUTIONS INC.");
 });

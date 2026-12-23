@@ -31,10 +31,11 @@ it("releases partial GPU sessions, retries on WASM and reuses the model pair", a
     det: new Uint8Array([1]), rec: new Uint8Array([2]), dict: "a\nb", fromCache: true,
   });
   vi.stubGlobal("navigator", { gpu: {} });
+  const rotate = vi.fn(), scale = vi.fn(), translate = vi.fn(), drawImage = vi.fn();
   vi.stubGlobal("OffscreenCanvas", class {
     getContext() {
       return {
-        fillRect: vi.fn(), drawImage: vi.fn(),
+        fillRect: vi.fn(), drawImage, rotate, scale, translate,
         getImageData: () => ({ width: 32, height: 32, data: new Uint8ClampedArray(4096) }),
       };
     }
@@ -58,4 +59,16 @@ it("releases partial GPU sessions, retries on WASM and reuses the model pair", a
   expect(await recognize(bitmap, report)).toEqual({
     text: "a", blocks: [{ page: 1, text: "a", confidence: 1, x: 0, y: 0, width: 6 / 32, height: 6 / 16 }],
   });
+  expect(translate).toHaveBeenCalledWith(24, 24);
+  expect(scale).toHaveBeenCalledWith(6, 6);
+  expect(drawImage).toHaveBeenLastCalledWith(bitmap, -2, -2, 32, 16);
+
+  map.fill(0);
+  for (let x = 0; x < 32; x++) {
+    for (let y = 2; y < 6; y++) map[(y + Math.floor(x / 4)) * 32 + x] = 1;
+  }
+  run.mockResolvedValueOnce({ output: { data: map, dims: [1, 1, 16, 32], dispose } })
+    .mockResolvedValueOnce({ output: { data: Float32Array.of(0, 1, 0), dims: [1, 1, 3], dispose } });
+  await recognize(bitmap, report);
+  expect(rotate.mock.lastCall?.[0]).toBeCloseTo(-Math.atan(0.25), 2);
 });

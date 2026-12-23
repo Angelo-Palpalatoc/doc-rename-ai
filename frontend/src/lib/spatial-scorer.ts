@@ -42,6 +42,9 @@ function groupIntoLines(blocks: readonly TextBlock[]): TextBlock[] {
       const right = Math.max(last.x + last.width, b.x + b.width);
       last.text = `${last.text} ${text}`;
       last.width = right - last.x;
+      if (b.confidence !== undefined) {
+        last.confidence = Math.min(last.confidence ?? 1, b.confidence);
+      }
       last.height = Math.max(last.height, b.height);
     } else {
       lines.push({ ...b, text });
@@ -163,6 +166,7 @@ function extractTopBanner(lines: readonly TextBlock[]): string | null {
 
   let best: { text: string; score: number } | null = null;
   for (const b of top) {
+    if (b.confidence !== undefined && b.confidence < 0.75) continue;
     const stripped = cleanCandidate(b.text.replace(DOC_TITLE_SUFFIX, ""));
     if (!stripped || stripped.length < 4 || !isBusinessLine(stripped)) continue;
     const relSize = b.height / Math.max(medianHeight, 0.004);
