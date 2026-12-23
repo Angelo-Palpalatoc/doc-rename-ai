@@ -2,6 +2,7 @@ export type ExtractionMethod =
   | "company_list_exact"
   | "company_list_fuzzy"
   | "deterministic_rules"
+  | "semantic_fallback"
   | "llm_fallback"
   | "needs_review";
 

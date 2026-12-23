@@ -1,3 +1,4 @@
+import { organizationCandidates } from "./semantic";
 import type { TextBlock } from "./ocr/types";
 import { businessCandidates, extractCandidates, LEGAL_SUFFIX } from "./rules";
 import { extractSpatialCandidates } from "./spatial-scorer";
@@ -23,7 +24,7 @@ const LEGAL_FORMS: Record<string, string> = {
   GMBH: "GMBH",
 };
 
-export type MatchKind = "exact" | "fuzzy" | "rules_only" | "none";
+export type MatchKind = "exact" | "fuzzy" | "rules_only" | "semantic" | "none";
 
 export interface CompanyMatchResult {
   suggestedName: string | null;
@@ -71,6 +72,12 @@ export function resolveCompanyMatch(
     candidates = dedupeCandidates(fallback);
   }
 
+  const semantic = candidates.length === 0;
+  if (semantic) {
+    const known = new Set(companies.map(normalizeCompanyName));
+    candidates = dedupeCandidates(organizationCandidates(text, name => known.has(normalizeCompanyName(name))));
+  }
+
   if (candidates.length === 0) {
     return {
       suggestedName: null,
@@ -82,7 +89,7 @@ export function resolveCompanyMatch(
   }
 
   if (candidates.length !== 1) {
-    if (blocks && blocks.length > 0 && candidates.length === 2) {
+    if (!semantic && blocks && blocks.length > 0 && candidates.length === 2) {
       const combined = `${candidates[0]} - ${candidates[1]}`;
       return {
         suggestedName: combined,
@@ -137,7 +144,7 @@ export function resolveCompanyMatch(
       evidence,
       matchedFromList: false,
       ambiguous: false,
-      matchKind: "rules_only",
+      matchKind: semantic ? "semantic" : "rules_only",
     };
   }
   if (near.length === 1) {
@@ -162,6 +169,9 @@ export function classifyCompanyMatch(match: CompanyMatchResult): {
   method: ExtractionMethod;
   confidence: number;
 } {
+  if (match.matchKind === "semantic") {
+    return { method: "semantic_fallback", confidence: 0.65 };
+  }
   if (match.matchKind === "exact") {
     return { method: "company_list_exact", confidence: 0.98 };
   }

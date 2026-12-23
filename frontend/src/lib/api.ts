@@ -59,6 +59,7 @@ export async function analyzeDocument(
     label: string,
     telemetry?: LocalRuntimeTelemetry,
   ) => void,
+  verified: readonly string[] = [],
 ): Promise<AnalyzeDocumentResponse> {
   let activeProvider: Provider | null = null;
   let activeFallback = false;
@@ -99,9 +100,9 @@ export async function analyzeDocument(
     }
   };
 
-  const result = await analyzeDocumentLocal(file, companies, handleProgress);
+  const result = await analyzeDocumentLocal(file, [...companies, ...verified], handleProgress);
 
-  // Stage 2: Optional text-only LLM fallback when deterministic rules abstain
+  // Optional text-only LLM fallback when deterministic rules abstain
   if (useLlmFallback && result.method === "needs_review" && result.ocr_excerpt) {
     try {
       onProgress?.(96, "Checking optional AI fallback (text only)…");
