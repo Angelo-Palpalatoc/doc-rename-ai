@@ -5,6 +5,20 @@ import {
   resolveCompanyMatch,
 } from "../matcher";
 
+it("recovers the certificate headline without guessing internal word breaks", () => {
+  const text = "CERTIFICATE OF INCORPORATTON\nNORTHVALE INFRASTRUCTURESOLUTIONSINC.";
+  expect(resolveCompanyMatch(text, []).suggestedName).toBe("NORTHVALE INFRASTRUCTURESOLUTIONS INC.");
+});
+
+it("matches a fused spatial banner to the registry", () => {
+  const block = { text: "NORTHVALE SYSTEMSCORP.", page: 1, x: 0.1, y: 0.2, width: 0.8, height: 0.04 };
+  const company = "Northvale Systems Corp.";
+  expect(resolveCompanyMatch(block.text, [company], [block])).toMatchObject({
+    suggestedName: company,
+    matchKind: "exact",
+  });
+});
+
 describe("matcher.normalizeCompanyName", () => {
   it("removes presentation punctuation and collapses whitespace", () => {
     expect(normalizeCompanyName("  Harborline Foods, Inc.  ")).toBe(

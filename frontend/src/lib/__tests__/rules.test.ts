@@ -1,5 +1,34 @@
 import { describe, expect, it } from "vitest";
-import { allocateFilename, extractCandidates, safeStem } from "../rules";
+import { allocateFilename, extractCandidates, safeStem, separateFusedLegalSuffix } from "../rules";
+
+describe("separateFusedLegalSuffix", () => {
+  it.each([
+    ["SOLUTIONSINC.", "SOLUTIONS INC."],
+    ["TRADINGCORPORATION", "TRADING CORPORATION"],
+    ["SYSTEMSCORP.", "SYSTEMS CORP."],
+    ["HOLDINGSLTD.", "HOLDINGS LTD."],
+    ["ABCINC", "ABC INC"],
+  ])("repairs %s", (raw, expected) => {
+    expect(separateFusedLegalSuffix(raw)).toBe(expected);
+  });
+
+  it.each(["ABINC.", "SolutionsINC.", "ABCinc", "ABC INC.", "ABCINC. EAST", "MEXICO", "INCORPORATION"])(
+    "leaves %s intact",
+    value => expect(separateFusedLegalSuffix(value)).toBe(value),
+  );
+});
+
+it("stops at the recovered suffix before unrelated body text", () => {
+  expect(extractCandidates("This is to certify that\nNORTHVALE SYSTEMSCORP.\nOTHER INC."))
+    .toEqual(["NORTHVALE SYSTEMS CORP."]);
+});
+
+it("accepts the OCR heading swap only on the presentation's page", () => {
+  const heading = "CERTIFICATE OF INCORPORATTON";
+  const body = "KNOW ALL PERSONS BY THESE PRESENTS:\nNORTHVALE TRADINGCORPORATION";
+  expect(extractCandidates(heading + "\n" + body)).toEqual(["NORTHVALE TRADING CORPORATION"]);
+  expect(extractCandidates(heading + "\f" + body)).toEqual([]);
+});
 
 describe("rules.extractCandidates", () => {
   it("extracts company name from certify anchor", () => {
@@ -136,4 +165,8 @@ it("rejects invalid document dates with or without a collision", () => {
 it("extracts company from Secretary Certificate when OCR drops space in heading", () => {
   const text = "SECRETARY'SCERTIFICATE\nI, ATTY. MARIA CRUZ, Assistant Corporate Secretary of ABC SOLUTIONS INC.(the \"Corporation),\nDO HEREBY CERTIFY THAT:";
   expect(extractCandidates(text)).toContain("ABC SOLUTIONS INC.");
+});
+
+it("does not split INCORPORATION into IN CORPORATION", () => {
+  expect(separateFusedLegalSuffix("CERTIFICATEOFINCORPORATION")).toBe("CERTIFICATEOFINCORPORATION");
 });
