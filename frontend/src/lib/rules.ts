@@ -15,7 +15,7 @@ const CORPORATE_NAME_FIELD = /^\s*(?:\d+[.)]\s*)?corporate\s+name\b\s*:?\s*/gim;
 const PRESENTATION_ANCHOR =
   /know\s+all\s+(?:persons|men)\s+by\s+these\s+presents\s*:?\s*/gi;
 const CERTIFICATE_HEADING =
-  /certificate\s+of\s+(?:incorporation|registration|partnership)\b/i;
+  /certificate\s+of\s+(?:incorporat[it]on|registration|partnership)\b/i;
 const SECRETARY_HEADING = /sec?retary[’']?s?\s*certificate\b/i;
 const SECRETARY_ROLE = /\b(?:assistant\s+)?(?:corporate\s+)?sec?retary\s+of\s+(?:the\s+)?/gi;
 const SECRETARY_STATEMENT =
@@ -25,6 +25,15 @@ const CLAUSE_END =
   /\b(which|has been|is hereby|was registered|having complied|a corporation|a partnership|were duly|this example|this sample)\b/i;
 export const LEGAL_SUFFIX =
   /\b(incorporated|corporation|company|inc\.?|corp\.?|co\.?|limited|ltd\.?|partnership|opc|llc|llp|ag|gmbh|corporation of the philippines)\.?\s*$/i;
+
+// Only repair a terminal uppercase form. Short forms like CO and AG also end ordinary words.
+export function separateFusedLegalSuffix(value: string): string {
+  return value.replace(
+    /([A-Z]{3})(INCORPORATED|CORPORATION|COMPANY|LIMITED|PARTNERSHIP|INC|CORP|LTD|OPC|LLC|LLP|GMBH)(?=\.?\s*$)/,
+    "$1 $2",
+  );
+}
+
 const PROSE_NOISE =
   /[!?;:]|\b(?:certificate|certifies|certify|submitted|issued|registered)\b/i;
 const CONTACT = /@|https?:|www\.|\.(?:com|org|net|ph|de)\b|\b(?:tel(?:ephone)?|mobile|fax|phone|email|address|street|road|avenue|boulevard|brgy|barangay|floor|unit|suite|building|bldg|postal|zip|city|avenue|ave|blvd|rd|st)\b|\d[\d ()+.-]{6,}\d/i;
@@ -44,7 +53,7 @@ const RECIPIENT = /^(?:bill(?:ed)? to|ship to|sold to|customer|buyer|client)\b/i
 
 // Read a single page. Never use a later body mention to fill a blank field.
 export function businessCandidates(page: string): string[] {
-  const lines = splitLines(page).map(line => line.trim()).filter(Boolean);
+  const lines = splitLines(page).map(line => separateFusedLegalSuffix(line.trim())).filter(Boolean);
   const names: string[] = [];
   for (const [i, line] of lines.entries()) {
     const field = BUSINESS_FIELD.exec(line);
@@ -124,7 +133,7 @@ export function extractCandidates(text: string): string[] {
       const pageLines = splitLines(page).map(l => l.trim()).filter(Boolean);
       for (let i = 0; i < pageLines.length - 1; i++) {
         if (/^of$/i.test(pageLines[i]) || /^first\s*[.:\-]/i.test(pageLines[i])) {
-          const next = pageLines[i + 1];
+          const next = separateFusedLegalSuffix(pageLines[i + 1]);
           if (next && !FORMERLY_PAREN.test(next) && plausibleName(next)) {
             rawCandidates.push(next);
           }
@@ -201,7 +210,7 @@ function readDirectName(region: string): string | null {
       .trim()
       .replace(/[,;]+$/, "");
     if (part) {
-      collected.push(part);
+      collected.push(separateFusedLegalSuffix(part));
     }
     const name = collected.join(" ");
     if (
@@ -247,7 +256,7 @@ function readPresentationNames(region: string): string[] {
     if (!displayBlock || part.length > 180) {
       collected.length = 0;
     } else {
-      collected.push(part);
+      collected.push(separateFusedLegalSuffix(part));
       const value = collected.join(" ");
       if (plausibleName(value)) {
         found.push(value);

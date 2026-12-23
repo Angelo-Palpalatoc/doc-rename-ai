@@ -118,6 +118,14 @@ it.each([-1.5, 1.5])("keeps adjacent lines tight at %s degrees", degrees => {
   }
 });
 
+it("keeps horizontal expansion while limiting headline height for recognition", () => {
+  const map = new Float32Array(160 * 40);
+  for (let y = 10; y < 30; y++) {
+    map.fill(1, y * 160 + 20, y * 160 + 140);
+  }
+  expect(detectBoxes(map, 160, 40)).toMatchObject([{ rotWidth: 146, rotHeight: 28 }]);
+});
+
 it("orders connected regions, clips expansion and ignores noise", () => {
   const map = new Float32Array(40 * 20);
   for (let row = 0; row < 4; row++) {

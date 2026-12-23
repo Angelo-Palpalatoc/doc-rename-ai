@@ -95,10 +95,10 @@ export function detectBoxes(map: Float32Array, width: number, height: number): B
     const u = (left + right) / 2, v = (top + bottom) / 2;
     const cx = u * cos - v * sin, cy = u * sin + v * cos;
 
-    // Recover line ends while leaving less room for neighboring rows.
+    // Keep line ends, but limit vertical padding so narrow spaces survive resizing to 48px.
     const pad = 1.5 * w * h / (2 * (w + h));
     const rotWidth = w + 2 * Math.ceil(pad);
-    const rotHeight = h + 2 * Math.max(2, Math.ceil(pad / 2));
+    const rotHeight = h + 2 * Math.max(1, Math.round(pad / 3));
     const x = Math.max(0, cx - rotWidth / 2), y = Math.max(0, cy - rotHeight / 2);
     boxes.push({
       cx, cy, angle, rotWidth, rotHeight, x, y,

@@ -1,5 +1,5 @@
 import type { TextBlock } from "./ocr/types";
-import { isBusinessLine, LEGAL_SUFFIX, plausibleName } from "./rules";
+import { isBusinessLine, LEGAL_SUFFIX, plausibleName, separateFusedLegalSuffix } from "./rules";
 
 const FORM_FIELD_LABEL =
   /^(?:\d+[.)]\s*)?(?:corporate\s+name|business\/trade\s+name|registered\s+(?:business\s+)?name|taxpayer[’']?s?\s+name|name\s+of\s+(?:the\s+)?(?:corporation|company|business|taxpayer)|trade\s+name)\s*:?\s*$/i;
@@ -16,9 +16,10 @@ function normalizeSpaces(s: string): string {
 }
 
 function cleanCandidate(raw: string): string {
-  return normalizeSpaces(raw)
+  const cleaned = normalizeSpaces(raw)
     .replace(/^["'“”‘’]+|["'“”‘’]+$/g, "")
     .replace(/\s*[,;:]\s*$/, "");
+  return separateFusedLegalSuffix(cleaned);
 }
 
 /**
