@@ -16,6 +16,7 @@ import {
 } from "@/lib/api";
 import { saveBatchToFolder, supportsFolderExport } from "@/lib/export";
 import { clearCompanies, confirmedCompany, loadCompanies, rememberCompany } from "@/lib/company-memory";
+import { editStats, reviewReasons } from "@/lib/review";
 import { allocateFilename } from "@/lib/rules";
 import { clearModelCache, getModelCacheStatus } from "@/lib/model-loader";
 import type { DocumentItem, HealthResponse } from "@/lib/types";
@@ -39,6 +40,7 @@ function makeId(): string {
 function exportItem(item: DocumentItem) {
   return {
     file: item.file,
+    analysis: item.analysis,
     targetName: item.editedName.trim(),
     documentDate: item.isDuplicate ? null : item.analysis?.document_date,
     sha256: item.analysis?.sha256,
@@ -71,6 +73,23 @@ function CompanyConfirmation({ suggestion }: { suggestion?: string | null }) {
       <label>
         <input type="checkbox" name="confirmed" /> I confirm this company name and want to remember it in this browser
       </label>
+    </div>
+  );
+}
+
+function ReviewStatus({ item }: { item: DocumentItem }) {
+  if (item.status !== "ready" || !item.analysis) return null;
+  const reasons = reviewReasons(item);
+  const { confidence, ocr_confidence } = item.analysis;
+  return (
+    <div className="space-y-1 text-xs tabular-nums text-neutral-700">
+      <p>
+        Match {Math.round(confidence * 100)}%
+        {ocr_confidence != null && ` · OCR ${Math.round(ocr_confidence * 100)}%`}
+      </p>
+      {reasons.length > 0 && (
+        <p className="font-medium text-amber-900">Needs Review · {reasons.join(" · ")}</p>
+      )}
     </div>
   );
 }
@@ -124,6 +143,8 @@ export default function HomePage() {
   const [batchItems, setBatchItems] = useState<DocumentItem[]>([]);
   const [batchStarted, setBatchStarted] = useState(false);
   const [batchConfirmId, setBatchConfirmId] = useState<string | null>(null);
+  const [reviewOnly, setReviewOnly] = useState(false);
+  const [includeAuditManifest, setIncludeAuditManifest] = useState(false);
   const [batchExporting, setBatchExporting] = useState(false);
   const [batchSavingFolder, setBatchSavingFolder] = useState(false);
 
@@ -269,6 +290,8 @@ export default function HomePage() {
     if (incoming.length === 0) return;
     setInlineError(null);
     setBatchStarted(false);
+    setReviewOnly(false);
+    setIncludeAuditManifest(false);
 
     for (const old of batchItems) {
       if (old.previewUrl) URL.revokeObjectURL(old.previewUrl);
@@ -293,7 +316,10 @@ export default function HomePage() {
     setBatchStarted(true);
 
     setBatchItems((prev) =>
-      prev.map((item) => ({ ...item, status: "analyzing", error: undefined }))
+      prev.map((item) => ({
+        ...item, status: "analyzing", error: undefined, analysis: undefined,
+        approved: false, isDuplicate: false,
+      }))
     );
 
     const seenInBatch = new Set<string>(savedHashes);
@@ -388,7 +414,7 @@ export default function HomePage() {
     setInlineError(null);
     try {
       const blob = await exportRenamedZip(
-        ready.map(exportItem)
+        ready.map(exportItem), { includeAuditManifest }
       );
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -416,7 +442,7 @@ export default function HomePage() {
     setInlineError(null);
     try {
       const saved = await saveBatchToFolder(
-        ready.map(exportItem)
+        ready.map(exportItem), { includeAuditManifest }
       );
       if (saved) {
         setSnackbarMessage(`✓ Saved ${saved.savedCount} files to folder`);
@@ -445,6 +471,9 @@ export default function HomePage() {
 
   const { filename: singleProposal, error: singleNameError } = saveProposal(singleItem, history);
   const singleBusy = singleItem?.status === "analyzing";
+  const hasExportableFiles = batchItems.some(item => item.status === "ready" && item.analysis && item.editedName.trim());
+  const reviewItems = batchItems.filter(item => reviewReasons(item).length > 0);
+  const stats = editStats(batchItems);
   const batchCompletedCount = batchItems.filter((i) => i.approved).length;
   const batchConfirmItem = batchItems.find((i) => i.id === batchConfirmId);
   const batchProposal = saveProposal(batchConfirmItem, history);
@@ -801,6 +830,7 @@ export default function HomePage() {
                 !singleSavedName && (
                   <div className="rounded-2xl bg-white p-4 shadow-xs space-y-4">
                     <div>
+                      <ReviewStatus item={singleItem} />
                       <label
                         htmlFor="company-name-input"
                         className="mb-1 block text-xs font-medium text-[#536477]"
@@ -920,7 +950,7 @@ export default function HomePage() {
                 <button
                   type="button"
                   onClick={() => batchInputRef.current?.click()}
-                  className="shrink-0 rounded-lg px-3 py-1.5 text-sm font-medium text-[#0054A4] hover:bg-[#0054A4]/10"
+                  className="min-h-11 shrink-0 rounded-lg px-3 py-1.5 text-sm font-medium text-[#0054A4] hover:bg-[#0054A4]/10"
                 >
                   Choose source files
                 </button>
@@ -928,12 +958,23 @@ export default function HomePage() {
 
               {companyListRow}
 
+              {batchStarted && (
+                <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm text-neutral-900">
+                  <input
+                    type="checkbox"
+                    checked={includeAuditManifest}
+                    onChange={e => setIncludeAuditManifest(e.target.checked)}
+                    className="size-5 accent-black"
+                  />
+                  Include audit_manifest.json in ZIP and folder exports
+                </label>
+              )}
               <div className="flex flex-col gap-2 pt-1 sm:flex-row">
                 <button
                   type="button"
-                  disabled={batchItems.length === 0}
+                  disabled={!batchItems.length || batchItems.some(item => item.status === "analyzing")}
                   onClick={handleStartBatch}
-                  className="flex-1 rounded-full bg-[#0054A4] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#00468a] disabled:opacity-40"
+                  className="min-h-11 flex-1 rounded-full bg-[#0054A4] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#00468a] disabled:opacity-40"
                 >
                   Start batch rename
                 </button>
@@ -942,18 +983,18 @@ export default function HomePage() {
                     {canSaveToFolder && (
                       <button
                         type="button"
-                        disabled={batchSavingFolder || batchExporting}
+                        disabled={!hasExportableFiles || batchSavingFolder || batchExporting}
                         onClick={handleBatchSaveToFolder}
-                        className="rounded-full border border-[#0054A4] bg-white px-4 py-2.5 text-sm font-semibold text-[#0054A4] hover:bg-[#0054A4]/5 disabled:opacity-40"
+                        className="min-h-11 rounded-full border border-[#0054A4] bg-white px-4 py-2.5 text-sm font-semibold text-[#0054A4] hover:bg-[#0054A4]/5 disabled:opacity-40"
                       >
                         {batchSavingFolder ? "Saving…" : "Save to folder"}
                       </button>
                     )}
                     <button
                       type="button"
-                      disabled={batchExporting || batchSavingFolder}
+                      disabled={!hasExportableFiles || batchExporting || batchSavingFolder}
                       onClick={handleBatchExportZip}
-                      className="rounded-full border border-[#0054A4] bg-white px-4 py-2.5 text-sm font-semibold text-[#0054A4] hover:bg-[#0054A4]/5 disabled:opacity-40"
+                      className="min-h-11 rounded-full border border-[#0054A4] bg-white px-4 py-2.5 text-sm font-semibold text-[#0054A4] hover:bg-[#0054A4]/5 disabled:opacity-40"
                     >
                       {batchExporting ? "Exporting…" : "Export all ZIP"}
                     </button>
@@ -1000,21 +1041,48 @@ export default function HomePage() {
                 })()}
 
                 <div className="space-y-2.5">
-                  {batchItems.map((item) => (
+                  <div className="flex flex-wrap items-center justify-between gap-x-4 border border-neutral-200 bg-white px-3 py-1 text-sm tabular-nums text-neutral-900">
+                    <label className="flex min-h-11 cursor-pointer items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={reviewOnly}
+                        onChange={e => setReviewOnly(e.target.checked)}
+                        className="size-5 accent-black"
+                      />
+                      Needs Review ({reviewItems.length})
+                    </label>
+                    <p className="py-2">
+                      Human-Edit Rate <strong>{stats.rate === null ? "—" : `${stats.rate}%`}</strong>
+                      {" "}({stats.edited} of {stats.total})
+                    </p>
+                    {reviewOnly && (
+                      <p className="w-full pb-2 text-xs">Exports still include all ready files with names.</p>
+                    )}
+                  </div>
+                  {reviewOnly && reviewItems.length === 0 && (
+                    <div className="flex items-center justify-between gap-2 text-sm">
+                      <span>No files flagged for review so far.</span>
+                      <button type="button" className="min-h-11 px-3 underline" onClick={() => setReviewOnly(false)}>
+                        Show all
+                      </button>
+                    </div>
+                  )}
+                  {(reviewOnly ? reviewItems : batchItems).map((item) => (
                     <div
                       key={item.id}
-                      className="flex flex-col gap-2.5 rounded-[10px] bg-white p-3 shadow-xs sm:flex-row sm:items-center sm:gap-3"
+                      className="flex flex-col gap-2.5 border border-neutral-200 bg-white p-3 sm:flex-row sm:items-center sm:gap-3"
                     >
                       <div className="min-w-0 flex-1 space-y-1.5">
                         <button
                           type="button"
                           disabled={item.status === "analyzing"}
                           onClick={() => setViewerItem(item)}
-                          className="block max-w-full truncate text-left text-sm font-medium text-[#0054A4] hover:underline disabled:opacity-50"
+                          className="block min-h-11 max-w-full truncate text-left text-sm font-medium text-[#0054A4] hover:underline disabled:opacity-50"
                         >
                           {item.file.name}
                         </button>
 
+                        <ReviewStatus item={item} />
                         {item.status === "analyzing" ? (
                           <div className="h-1 w-full overflow-hidden rounded-full bg-[#0054A4]/20">
                             <div className="progress-indeterminate h-full rounded-full bg-[#0054A4]" />
@@ -1022,18 +1090,19 @@ export default function HomePage() {
                         ) : (
                           <input
                             type="text"
+                            aria-label={`Company name for ${item.file.name}`}
                             value={item.editedName}
                             onChange={(e) =>
                               setBatchItems((prev) =>
                                 prev.map((doc) =>
                                   doc.id === item.id
-                                    ? { ...doc, editedName: e.target.value }
+                                    ? { ...doc, approved: false, editedName: e.target.value }
                                     : doc
                                 )
                               )
                             }
                             placeholder="Company name"
-                            className="min-h-[42px] w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-[#162B43] focus:border-[#0054A4] focus:outline-none"
+                            className="min-h-11 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-[#162B43] focus:outline-black"
                           />
                         )}
 
@@ -1050,10 +1119,10 @@ export default function HomePage() {
                       <button
                         type="button"
                         disabled={
-                          item.status === "analyzing" || !item.editedName.trim()
+                          item.status !== "ready" || !item.analysis || !item.editedName.trim()
                         }
                         onClick={() => setBatchConfirmId(item.id)}
-                        className={`min-h-[42px] shrink-0 rounded-full px-4 py-2 text-sm font-semibold text-white disabled:opacity-40 ${
+                        className={`min-h-11 shrink-0 rounded-full px-4 py-2 text-sm font-semibold text-white disabled:opacity-40 ${
                           item.approved
                             ? "bg-[#14643C]"
                             : "bg-[#0054A4] hover:bg-[#00468a]"
@@ -1338,6 +1407,9 @@ export default function HomePage() {
       {/* Fullscreen Viewer (mirrors FullscreenViewer lines 514-548) */}
       {viewerItem && viewerItem.previewUrl && (
         <PreviewModal
+          key={viewerItem.id}
+          grounding={viewerItem.analysis?.evidence_grounding}
+          evidenceLabel={viewerItem.analysis?.evidence}
           file={viewerItem.file}
           previewUrl={viewerItem.previewUrl}
           onClose={() => setViewerItem(null)}

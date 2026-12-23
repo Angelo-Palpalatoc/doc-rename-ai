@@ -64,20 +64,61 @@ export function pdfBlock(item: TextItem, page: number, viewport: ReturnType<Page
   if (right > x && bottom > y) return { page, text: str, x, y, width: right - x, height: bottom - y };
 }
 
-async function render(page: Page) {
+async function drawPage(page: Page, canvas: HTMLCanvasElement) {
   const viewport = page.getViewport({ scale: renderScale(page.getViewport({ scale: 1 })) });
   const { width, height } = viewport;
   if (!(width > 0 && height > 0 && width * height <= 16_777_216 && Math.max(width, height) <= 16384)) {
     throw new Error("PDF page too large or invalid. Resize it and retry.");
   }
+  canvas.width = Math.ceil(width);
+  canvas.height = Math.ceil(height);
+  await page.render({ canvas, viewport }).promise;
+}
+
+async function render(page: Page) {
   const canvas = document.createElement("canvas");
   try {
-    canvas.width = Math.ceil(width);
-    canvas.height = Math.ceil(height);
-    await page.render({ canvas, viewport }).promise;
+    await drawPage(page, canvas);
     return await createImageBitmap(canvas);
   } finally {
     canvas.width = canvas.height = 0;
+  }
+}
+
+async function openPdf(data: ArrayBuffer, pdf?: PdfModule) {
+  if (!data.byteLength) throw new Error("Empty PDF. Choose a non-empty document.");
+  const api: PdfModule = pdf ?? await import(/* webpackIgnore: true */ root + "build/pdf.min.mjs");
+  api.GlobalWorkerOptions.workerSrc = root + "build/pdf.worker.min.mjs";
+  const task = api.getDocument({
+    data, isEvalSupported: false, wasmUrl: root + "wasm/",
+    standardFontDataUrl: root + "standard_fonts/", cMapUrl: root + "cmaps/", cMapPacked: true,
+  });
+  return { api, task };
+}
+
+export async function renderPdfPreview(
+  file: File, pageNumber: number, canvas: HTMLCanvasElement, signal: AbortSignal, pdf?: PdfModule,
+) {
+  const data = await file.arrayBuffer();
+  signal.throwIfAborted();
+  const { task } = await openPdf(data, pdf);
+  let closing: Promise<void> | undefined;
+  const close = () => { closing ??= task.destroy(); };
+  try {
+    signal.throwIfAborted();
+    signal.addEventListener("abort", close);
+    const doc = await task.promise;
+    const page = await doc.getPage(pageNumber);
+    try {
+      signal.throwIfAborted();
+      await drawPage(page, canvas);
+    } finally {
+      page.cleanup();
+    }
+  } finally {
+    signal.removeEventListener("abort", close);
+    close();
+    await closing;
   }
 }
 
@@ -87,15 +128,9 @@ export async function extractPdf(
   onPage?: (page: number, total: number) => void,
   pdf: PdfModule | undefined = undefined,
 ): Promise<Extraction> {
-  if (!data.byteLength) throw new Error("Empty PDF. Choose a non-empty document.");
-  const api: PdfModule = pdf ?? await import(/* webpackIgnore: true */ root + "build/pdf.min.mjs");
-  api.GlobalWorkerOptions.workerSrc = root + "build/pdf.worker.min.mjs";
+  const { api, task } = await openPdf(data, pdf);
   const imageOps = new Set(Object.entries(api.OPS)
     .filter(([name]) => /^paint.*Image/.test(name)).map(([, id]) => id));
-  const task = api.getDocument({
-    data, isEvalSupported: false, wasmUrl: root + "wasm/",
-    standardFontDataUrl: root + "standard_fonts/", cMapUrl: root + "cmaps/", cMapPacked: true,
-  });
   try {
     const doc = await task.promise;
     if (!doc.numPages) throw new Error("Empty PDF. Choose a document with pages.");
