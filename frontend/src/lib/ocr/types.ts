@@ -7,6 +7,7 @@ export interface TextBlock {
   y: number;
   width: number;
   height: number;
+  confidence?: number;
 }
 
 export interface Recognition {

@@ -1,3 +1,5 @@
+import { unzipSync } from "fflate";
+import { buildRenamedZip } from "../export";
 import { afterEach, expect, it, vi } from "vitest";
 import { extractPdf, pdfBlock, renderScale } from "../ocr/pdf-extract";
 import { decodeCtc, detectBoxes, detectorSize, normalize } from "../ocr/ppocr";
@@ -132,4 +134,27 @@ it("projects rotated PDF text and clips it to the page", () => {
   const item = { str: "title", width: 80, transform: [0, 25, -25, 0, 50, 150] };
   expect(pdfBlock(item, 2, viewport)).toEqual({ page: 2, text: "title", x: .25, y: 0, width: .25, height: .25 });
   expect(pdfBlock({ ...item, width: NaN }, 2, viewport)).toBeUndefined();
+});
+
+it("keeps weak OCR separate from an exact company match through audit export", async () => {
+  vi.stubGlobal("createImageBitmap", async () => ({ width: 300, height: 200, close: vi.fn() }));
+  const file = new File(["abc"], "scan.jpg");
+  const text = "This is to certify that HARBORLINE FOODS INC has been registered.";
+  vi.mocked(recognizeBitmap).mockResolvedValueOnce({
+    text, blocks: [{ text, page: 1, x: .25, y: .25, width: .5, height: .125, confidence: .64 }],
+  });
+  const analysis = await analyzeDocumentLocal(file, ["Harborline Foods, Inc."]);
+  expect(analysis).toMatchObject({
+    method: "company_list_exact", ambiguous: false, low_ocr_quality: true, ocr_confidence: .64,
+    evidence_grounding: [{ page: 1, x: .25, y: .25, width: .5, height: .125, confidence: .64 }],
+  });
+  expect(analysis.confidence).toBeGreaterThan(.72);
+  const zip = await buildRenamedZip([{ file, analysis, targetName: "Reviewed" }], { includeAuditManifest: true });
+  const entries = unzipSync(new Uint8Array(await zip.arrayBuffer()));
+  const json = new TextDecoder().decode(entries["audit_manifest.json"]);
+  expect(json).not.toContain("has been registered");
+  expect(JSON.parse(json).files[0]).toMatchObject({
+    final_filename: "Reviewed.jpg", sha256: analysis.sha256, confidence: analysis.confidence,
+    low_ocr_quality: true, ocr_confidence: .64, evidence_grounding: analysis.evidence_grounding,
+  });
 });

@@ -46,6 +46,7 @@ export function renderScale({ width, height }: Viewport) {
 
 // PDF text starts at the baseline. Project the four corners through the
 // viewport so crop offsets and page rotation agree with the rasterized page.
+// Embedded glyphs have no recognition probability. Only scanned blocks carry confidence.
 export function pdfBlock(item: TextItem, page: number, viewport: ReturnType<Page["getViewport"]>): TextBlock | undefined {
   const { str, transform: t, width } = item;
   if (!str?.trim() || !t || t.length < 6 || typeof width !== "number" || !Number.isFinite(width) || width <= 0) return;

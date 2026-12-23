@@ -52,3 +52,17 @@ it("keeps the original scan when OffscreenCanvas is unavailable", async () => {
   await expect(readOrientations(original, scan)).resolves.toBe(result);
   expect(scan).toHaveBeenCalledOnce();
 });
+
+it.each([
+  [1, .25, .5, .125, .375],
+  [2, .5, .625, .375, .125],
+  [3, .625, .125, .125, .375],
+])("restores display coordinates after %i clockwise turns", async (turns, x, y, width, height) => {
+  fixture();
+  let index = 0;
+  const result = await readOrientations(original, async () => index++ === turns ? {
+    text: "ABC",
+    blocks: [{ page: 1, text: "ABC", x: .125, y: .25, width: .375, height: .125, confidence: .8 }],
+  } : { text: "", blocks: [] });
+  expect(result.blocks).toEqual([{ page: 1, text: "ABC", x, y, width, height, confidence: .8 }]);
+});

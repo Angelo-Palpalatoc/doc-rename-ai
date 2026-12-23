@@ -66,3 +66,38 @@ it("uses identical date and duplicate handling for ZIP and folder exports", asyn
     vi.unstubAllGlobals();
   }
 });
+
+it("opts into the same collision-resolved manifest in ZIP and folder without counting it as a document", async () => {
+  const items = ["first", "second"].map(name => ({
+    file: new File([name], name + ".pdf"), targetName: "Acme", sha256: name,
+  }));
+  const options = { includeAuditManifest: true };
+  const zip = await buildRenamedZip(items, options);
+  const entries = unzipSync(new Uint8Array(await zip.arrayBuffer()));
+  const manifest = entries["audit_manifest.json"];
+  expect(JSON.parse(new TextDecoder().decode(manifest)).files).toMatchObject([
+    { original_filename: "first.pdf", final_filename: "Acme.pdf", sha256: "first" },
+    { original_filename: "second.pdf", final_filename: "Acme (1).pdf", sha256: "second" },
+  ]);
+  const written = new Map<string, Uint8Array>();
+  vi.stubGlobal("window", {
+    showDirectoryPicker: async () => ({
+      getFileHandle: async (name: string, opts?: FileSystemGetFileOptions) => {
+        if (!opts?.create && !written.has(name)) throw new DOMException("missing", "NotFoundError");
+        return { createWritable: async () => ({
+          write: async (data: ArrayBuffer) => written.set(name, new Uint8Array(data)),
+          close: async () => {},
+        }) };
+      },
+    }),
+  });
+  try {
+    expect(await saveBatchToFolder(items, options)).toEqual({
+      savedCount: 2, filenames: ["Acme.pdf", "Acme (1).pdf"],
+    });
+    expect(written.get("audit_manifest.json")).toEqual(manifest);
+    await expect(saveBatchToFolder(items, options)).rejects.toThrow("already exists");
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

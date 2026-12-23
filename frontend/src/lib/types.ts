@@ -1,3 +1,7 @@
+import type { TextBlock } from "./ocr/types";
+
+export type EvidenceGrounding = Omit<TextBlock, "text">;
+
 export type ExtractionMethod =
   | "company_list_exact"
   | "company_list_fuzzy"
@@ -27,6 +31,9 @@ export interface AnalyzeDocumentResponse {
   method: ExtractionMethod;
   ambiguous: boolean;
   evidence: string | null;
+  evidence_grounding?: EvidenceGrounding[];
+  ocr_confidence?: number | null;
+  low_ocr_quality?: boolean;
   ocr_excerpt: string;
   llm_used: boolean;
   llm_reasoning: string | null;
