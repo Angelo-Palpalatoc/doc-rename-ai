@@ -43,11 +43,13 @@ async function initialize(provider: Provider, report: Report) {
 type Engine = Awaited<ReturnType<typeof initialize>>;
 let engine: Engine | undefined;
 
-async function infer(engine: Engine, bitmap: ImageBitmap, box?: Box) {
+async function infer(engine: Engine, bitmap: ImageBitmap, region?: { box: Box; width: number; height: number }) {
   const { ort, det, rec } = engine;
+  const box = region?.box;
   const session = box ? rec : det;
-  const { x, y, width, height } = box ?? { x: 0, y: 0, width: bitmap.width, height: bitmap.height };
-  const [w, h] = box ? [Math.min(2048, Math.ceil(48 * width / height)), 48] : detectorSize(width, height);
+  const [w, h] = box
+    ? [Math.min(2048, Math.ceil(48 * box.rotWidth / box.rotHeight)), 48]
+    : detectorSize(bitmap.width, bitmap.height);
   const stride = box ? Math.max(320, w) : w;
   const canvas = new OffscreenCanvas(w, h);
   try {
@@ -55,7 +57,16 @@ async function infer(engine: Engine, bitmap: ImageBitmap, box?: Box) {
     if (!context) throw new Error("Canvas unavailable. Try a browser with OffscreenCanvas support.");
     context.fillStyle = "white";
     context.fillRect(0, 0, w, h);
-    context.drawImage(bitmap, x, y, width, height, 0, 0, w, h);
+    if (region && box) {
+      // Map the original bitmap into detector coordinates before undoing
+      // skew. The two detector axes can have different alignment rounding.
+      context.translate(w / 2, h / 2);
+      context.scale(w / box.rotWidth, h / box.rotHeight);
+      context.rotate(-box.angle);
+      context.drawImage(bitmap, -box.cx, -box.cy, region.width, region.height);
+    } else {
+      context.drawImage(bitmap, 0, 0, w, h);
+    }
     const values = normalize(context.getImageData(0, 0, w, h), !box, stride);
     const input = new ort.Tensor("float32", values, [1, 3, h, stride]);
     try {
@@ -78,12 +89,9 @@ async function read(engine: Engine, bitmap: ImageBitmap, report: Report) {
   const { data, dims } = await infer(engine, bitmap);
   const [height, width] = dims.slice(-2);
   const boxes = detectBoxes(data, width, height);
-  const sx = bitmap.width / width, sy = bitmap.height / height;
   const blocks: TextBlock[] = [];
   for (const [index, box] of boxes.entries()) {
-    const result = await infer(engine, bitmap, {
-      x: box.x * sx, y: box.y * sy, width: box.width * sx, height: box.height * sy,
-    });
+    const result = await infer(engine, bitmap, { box, width, height });
     const { text, confidence } = decodeCtcWithConfidence(result.data, result.dims.at(-1)!, engine.dict);
     if (text) blocks.push({
       page: 1, text, confidence, x: box.x / width, y: box.y / height,

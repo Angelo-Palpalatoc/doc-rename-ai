@@ -91,9 +91,31 @@ it("rejects zero pages and clamps PDF scale", async () => {
 });
 
 it("normalizes BGR channels, pads and aligns detector dimensions", () => {
-  expect(detectorSize(1400, 700)).toEqual([736, 384]);
+  expect(detectorSize(1400, 700)).toEqual([1280, 640]);
+  expect(detectorSize(941, 1672)).toEqual([736, 1280]);
+  expect(detectorSize(1, 1)).toEqual([32, 32]);
   const image = { width: 1, height: 1, data: new Uint8ClampedArray([255, 0, 0, 255]) };
   expect([...normalize(image as ImageData, false, 2)]).toEqual([-1, 0, -1, 0, 1, 0]);
+});
+
+it.each([-1.5, 1.5])("keeps adjacent lines tight at %s degrees", degrees => {
+  const angle = degrees * Math.PI / 180;
+  const map = new Float32Array(720 * 80);
+  for (let x = 20; x < 700; x++) {
+    const offset = Math.round((x - 359.5) * Math.tan(angle));
+    for (const row of [24, 48]) {
+      for (let y = row - 4; y < row + 4; y++) map[(y + offset) * 720 + x] = 1;
+    }
+  }
+  const boxes = detectBoxes(map, 720, 80);
+  expect(boxes).toHaveLength(2);
+  for (const [i, box] of boxes.entries()) {
+    expect(box.angle).toBeCloseTo(angle, 3);
+    expect(box.cx).toBeCloseTo(360);
+    expect(box.cy).toBeCloseTo(24 + i * 24);
+    expect(box.rotWidth).toBeGreaterThan(680);
+    expect(box.rotHeight).toBeLessThan(20);
+  }
 });
 
 it("orders connected regions, clips expansion and ignores noise", () => {

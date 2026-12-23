@@ -16,8 +16,8 @@ const PRESENTATION_ANCHOR =
   /know\s+all\s+(?:persons|men)\s+by\s+these\s+presents\s*:?\s*/gi;
 const CERTIFICATE_HEADING =
   /certificate\s+of\s+(?:incorporation|registration|partnership)\b/i;
-const SECRETARY_HEADING = /secretary[’']?s?\s+certificate\b/i;
-const SECRETARY_ROLE = /\b(?:assistant\s+)?(?:corporate\s+)?secretary\s+of\s+(?:the\s+)?/gi;
+const SECRETARY_HEADING = /sec?retary[’']?s?\s+certificate\b/i;
+const SECRETARY_ROLE = /\b(?:assistant\s+)?(?:corporate\s+)?sec?retary\s+of\s+(?:the\s+)?/gi;
 const SECRETARY_STATEMENT =
   /\b(?:do\s+hereby\s+certify|resolved|in\s+witness|subscribed)\b/i;
 const COMPANY_ALIAS = /\(\s*(?:the\s+)?["'“”‘’]*(?:corporation|company)\b/i;

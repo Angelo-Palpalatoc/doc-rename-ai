@@ -4,6 +4,14 @@ import type { TextBlock } from "../ocr/types";
 import { extractSpatialCandidates } from "../spatial-scorer";
 
 describe("spatial-scorer & universal company extraction", () => {
+  it("rejects oversized low-confidence banners while retaining native text", () => {
+    const line = { page: 1, x: 0.1, y: 0.05, width: 0.6, height: 0.08 };
+    const noisy = { ...line, text: "IMRE. e th ql d inmbe ssistan", confidence: 0.68 };
+    const issuer = { ...line, y: 0.16, height: 0.02, text: "Northstar Logistics Corp." };
+    expect(extractSpatialCandidates([noisy, issuer])).toEqual([issuer.text]);
+    expect(extractSpatialCandidates([{ ...issuer, confidence: 0.68 }])).toEqual([]);
+  });
+
   it("extracts GIS CORPORATE NAME using 2D spatial cell alignment", () => {
     const blocks: TextBlock[] = [
       { page: 1, text: "GENERAL INFORMATION SHEET (GIS)", x: 0.42, y: 0.07, width: 0.25, height: 0.01 },
