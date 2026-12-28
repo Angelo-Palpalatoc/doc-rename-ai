@@ -207,6 +207,27 @@ export default function HomePage() {
     });
   };
 
+  const [loadingSample, setLoadingSample] = useState(false);
+  const trySample = async () => {
+    if (singleItem || loadingSample) return;
+    setLoadingSample(true);
+    setInlineError(null);
+    try {
+      const response = await fetch("/sample-certificate.pdf");
+      if (!response.ok || !response.headers.get("content-type")?.includes("application/pdf")) {
+        throw new Error("Sample unavailable");
+      }
+      const file = new File([await response.blob()], "scan_001.pdf", { type: "application/pdf" });
+      handleSelectSingleFile(file);
+      setScreen("SINGLE");
+      setSnackbarMessage("Choose Read company name to review the sample.");
+    } catch {
+      setInlineError("Could not load the sample. Retry or choose a file from your device.");
+    } finally {
+      setLoadingSample(false);
+    }
+  };
+
   const handleAnalyzeSingle = useCallback(async () => {
     if (!singleItem) return;
     setInlineError(null);
@@ -689,10 +710,22 @@ export default function HomePage() {
               How would you like to start?
             </h2>
 
-            <section className="rounded-2xl bg-white p-4 shadow-xs space-y-2.5">
+            {!singleItem && (
+                <section className="rounded-2xl border border-blue-200 bg-blue-50 p-4 text-[#162B43]">
+                  <h3 className="font-semibold">From scan_001.pdf to a company name</h3>
+                  <p className="my-2 text-sm">Open a fictional certificate, then choose <strong>Read company name</strong>. Check the suggestion against Northstar Logistics Corporation before saving a copy.</p>
+                  <button type="button" disabled={loadingSample} onClick={trySample}
+                    className="w-full rounded-full border border-[#0054A4] bg-white px-4 py-3 text-sm font-semibold text-[#0054A4] hover:bg-blue-100 disabled:opacity-60">
+                    {loadingSample ? "Opening example…" : "Try a sample document"}
+                  </button>
+                  <p className="mt-2 text-xs text-[#536477]">No upload needed. Local rules read the PDF text. OCR handles images. Optional AI can help with uncertain matches.</p>
+                </section>
+              )}
+              <section className="rounded-2xl bg-white p-4 shadow-xs space-y-2.5">
               <button
                 type="button"
-                onClick={() => setScreen("SINGLE")}
+                disabled={loadingSample}
+                  onClick={() => setScreen("SINGLE")}
                 className="w-full rounded-full bg-[#0054A4] px-5 py-3 text-sm font-semibold text-white shadow-xs hover:bg-[#00468a]"
               >
                 {singleItem ? "Continue Single Document" : "Single Document"}
@@ -703,7 +736,8 @@ export default function HomePage() {
             <section className="rounded-2xl bg-white p-4 shadow-xs">
               <button
                 type="button"
-                onClick={() => setScreen("BATCH")}
+                disabled={loadingSample}
+                  onClick={() => setScreen("BATCH")}
                 className="w-full rounded-full border border-[#0054A4] bg-white px-5 py-3 text-sm font-semibold text-[#0054A4] hover:bg-[#0054A4]/5"
               >
                 Batch files

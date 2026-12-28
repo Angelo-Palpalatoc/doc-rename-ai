@@ -14,9 +14,9 @@ export async function extractPage(bytes, page, recognize) {
     getDocument(options) {
       const task = pdf.getDocument({
         ...options,
-        wasmUrl: join(root, "wasm/"),
-        standardFontDataUrl: join(root, "standard_fonts/"),
-        cMapUrl: join(root, "cmaps/"),
+        wasmUrl: join(root, "wasm/").replaceAll("\\", "/"),
+        standardFontDataUrl: join(root, "standard_fonts/").replaceAll("\\", "/"),
+        cMapUrl: join(root, "cmaps/").replaceAll("\\", "/"),
       });
       return {
         promise: task.promise.then(doc => ({ numPages: 1, getPage: () => doc.getPage(page) })),
