@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { editStats, reviewReasons } from "../review";
+import { canExportBatchItem, editStats, reviewReasons } from "../review";
 import type { AnalyzeDocumentResponse, DocumentItem } from "../types";
 
 function row(fields: Partial<AnalyzeDocumentResponse> = {}, editedName = "Acme"): DocumentItem {
@@ -32,4 +32,18 @@ it("measures current edits over analyzed rows including manual entries and exclu
     row({}, " Acme "), row({}, "Other"), row({ suggested_name: null }, "New"),
     { ...row(), status: "error" }, { ...row(), status: "analyzing" }, { ...row(), analysis: undefined },
   ])).toEqual({ edited: 2, total: 3, rate: 67 });
+});
+
+it("holds uncertain batch filenames until they have been approved", () => {
+  const approvedAt = "2026-12-23T00:00:00Z";
+  const uncertain = row({ confidence: 0.85, method: "deterministic_rules" });
+  const fuzzy = row({ confidence: 0.9, method: "company_list_fuzzy" });
+  const manual = row({ suggested_name: null, method: "needs_review" }, "Verified name");
+  expect([uncertain, fuzzy, manual].map(canExportBatchItem)).toEqual([false, false, false]);
+  expect([uncertain, fuzzy, manual].map(item =>
+    canExportBatchItem({ ...item, reviewApprovedAt: approvedAt })
+  )).toEqual([true, true, true]);
+  expect(canExportBatchItem(row())).toBe(true);
+  expect(canExportBatchItem({ ...manual, reviewApprovedAt: approvedAt, editedName: " " })).toBe(false);
+  expect(canExportBatchItem({ ...manual, reviewApprovedAt: approvedAt, status: "error" })).toBe(false);
 });

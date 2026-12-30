@@ -3,6 +3,7 @@ import type { AnalyzeDocumentResponse } from "./types";
 
 export interface ExportOptions {
   includeAuditManifest?: boolean;
+  includeRenameReport?: boolean;
 }
 
 export interface ExportItem {
@@ -16,6 +17,20 @@ export interface ExportItem {
 }
 
 const MANIFEST = "audit_manifest.json";
+const REPORT = "rename-report.csv";
+
+function renameReport(items: readonly ExportItem[], filenames: readonly string[]) {
+  function cell(value: string) {
+    // Keep filenames literal when opened in a spreadsheet.
+    const text = /^[\s]*[=+@-]|^[\t\r\n]/.test(value) ? "'" + value : value;
+    return '"' + text.replaceAll('"', '""') + '"';
+  }
+
+  const rows = items.map((item, index) => [
+    item.file.name, filenames[index], item.wasHumanEdited ? "Edited" : "Renamed",
+  ].map(cell).join(","));
+  return new TextEncoder().encode("\uFEFFOriginal filename,New filename,Status\r\n" + rows.join("\r\n"));
+}
 
 // Explicit allowlist keeps document excerpts, LLM reasoning and file data out of the audit.
 function auditManifest(items: readonly ExportItem[], filenames: readonly string[]) {
@@ -38,10 +53,14 @@ function auditManifest(items: readonly ExportItem[], filenames: readonly string[
   return new TextEncoder().encode(JSON.stringify({ version: 1, files }, null, 2));
 }
 
+interface ExportDirectory extends FileSystemDirectoryHandle {
+  keys(): AsyncIterableIterator<string>;
+}
+
 interface DirectoryPickerWindow extends Window {
   showDirectoryPicker?: (options?: {
     mode?: "read" | "readwrite";
-  }) => Promise<FileSystemDirectoryHandle>;
+  }) => Promise<ExportDirectory>;
 }
 
 function getExtension(filename: string): string {
@@ -52,8 +71,10 @@ function getExtension(filename: string): string {
   return match[0].toLowerCase();
 }
 
-export function planExportNames(items: readonly ExportItem[], options: ExportOptions = {}): string[] {
-  const allocated = options.includeAuditManifest ? [MANIFEST] : [];
+export function planExportNames(items: readonly ExportItem[], options: ExportOptions = {}, existing: Iterable<string> = []): string[] {
+  const allocated = Array.from(existing);
+  if (options.includeAuditManifest) allocated.push(MANIFEST);
+  if (options.includeRenameReport) allocated.push(REPORT);
   const reservedCount = allocated.length;
   const seen = new Set<string>();
   for (const item of items) {
@@ -76,7 +97,7 @@ export async function buildRenamedZip(items: readonly ExportItem[], options: Exp
     throw new Error("Select at least one analyzed file to export.");
   }
   const { zipSync } = await import("fflate");
-  const entries: Record<string, Uint8Array> = {};
+  const entries: Record<string, Uint8Array> = Object.create(null);
 
   const allocated = planExportNames(items, options);
   for (const [index, item] of items.entries()) {
@@ -86,6 +107,8 @@ export async function buildRenamedZip(items: readonly ExportItem[], options: Exp
   }
 
   if (options.includeAuditManifest) entries[MANIFEST] = auditManifest(items, allocated);
+
+  if (options.includeRenameReport) entries[REPORT] = renameReport(items, allocated);
 
   // Store-level (0) keeps PDF/PNG/JPG byte-for-byte intact with minimal CPU/RAM overhead.
   const zipped = zipSync(entries, { level: 0 });
@@ -118,9 +141,9 @@ export async function saveBatchToFolder(
   }
 
   const picker = (window as DirectoryPickerWindow).showDirectoryPicker!;
-  let dirHandle: FileSystemDirectoryHandle;
+  let dirHandle: ExportDirectory;
   try {
-    dirHandle = await picker({ mode: "readwrite" });
+    dirHandle = await picker.call(window, { mode: "readwrite" });
   } catch (err) {
     if (err instanceof DOMException && err.name === "AbortError") {
       return null;
@@ -128,16 +151,13 @@ export async function saveBatchToFolder(
     throw err;
   }
 
-  const allocated = planExportNames(items, options);
-  const manifest = options.includeAuditManifest ? auditManifest(items, allocated) : null;
-  if (manifest) {
-    try {
-      await dirHandle.getFileHandle(MANIFEST);
-      throw new Error("audit_manifest.json already exists. Choose another folder or move the existing manifest.");
-    } catch (error) {
-      if (!(error instanceof DOMException && error.name === "NotFoundError")) throw error;
-    }
-  }
+  // Enumerate both files and subfolders, including case-insensitive collisions.
+  const existing: string[] = [];
+  for await (const name of dirHandle.keys()) existing.push(name);
+  const allocated = planExportNames(items, options, existing);
+  const reportNames = [...existing, ...allocated];
+  const manifestName = allocateFilename("audit_manifest", ".json", reportNames);
+  const reportName = allocateFilename("rename-report", ".csv", reportNames);
 
   async function writeFile(name: string, bytes: ArrayBuffer) {
     const handle = await dirHandle.getFileHandle(name, { create: true });
@@ -151,10 +171,17 @@ export async function saveBatchToFolder(
     await writable.close();
   }
 
-  for (const [index, item] of items.entries()) {
-    await writeFile(allocated[index], await item.file.arrayBuffer());
+  let savedCount = 0;
+  try {
+    for (const [index, item] of items.entries()) {
+      await writeFile(allocated[index], await item.file.arrayBuffer());
+      savedCount++;
+    }
+    if (options.includeAuditManifest) await writeFile(manifestName, auditManifest(items, allocated).buffer);
+    if (options.includeRenameReport) await writeFile(reportName, renameReport(items, allocated).buffer);
+  } catch {
+    throw new Error(`Saved ${savedCount} of ${items.length} files before the folder write failed. Check the folder or download a ZIP.`);
   }
-  if (manifest) await writeFile(MANIFEST, manifest.buffer);
 
   return { savedCount: allocated.length, filenames: allocated };
 }

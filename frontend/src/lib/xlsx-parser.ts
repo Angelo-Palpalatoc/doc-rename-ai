@@ -258,13 +258,13 @@ function resolveActiveSheetPath(
 
   if (workbookBytes) {
     const workbookXml = decoder.decode(workbookBytes);
-    const activeTabMatch = /<workbookView\b[^>]*\bactiveTab="(\d+)"/i.exec(
+    const activeTabMatch = /<(?:[\w.-]+:)?workbookView\b[^>]*\bactiveTab="(\d+)"/i.exec(
       workbookXml
     );
     const activeTabIndex = activeTabMatch ? Number.parseInt(activeTabMatch[1], 10) : 0;
 
     const sheetRelIds: string[] = [];
-    for (const match of workbookXml.matchAll(/<sheet\b([^>]*)\/?>/gi)) {
+    for (const match of workbookXml.matchAll(/<(?:[\w.-]+:)?sheet\b([^>]*)\/?>/gi)) {
       const attrs = match[1];
       const ridMatch = /\br:id="([^"]+)"/i.exec(attrs);
       if (ridMatch) {
@@ -275,7 +275,7 @@ function resolveActiveSheetPath(
     const targetRelId = sheetRelIds[activeTabIndex] ?? sheetRelIds[0];
     if (targetRelId && relsBytes) {
       const relsXml = decoder.decode(relsBytes);
-      for (const match of relsXml.matchAll(/<Relationship\b([^>]*)\/?>/gi)) {
+      for (const match of relsXml.matchAll(/<(?:[\w.-]+:)?Relationship\b([^>]*)\/?>/gi)) {
         const attrs = match[1];
         const idMatch = /\bId="([^"]+)"/i.exec(attrs);
         const targetMatch = /\bTarget="([^"]+)"/i.exec(attrs);
@@ -309,7 +309,7 @@ function normalizeZipTarget(target: string): string {
 
 function parseSharedStringsXml(xml: string): string[] {
   const strings: string[] = [];
-  for (const siMatch of xml.matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>/gi)) {
+  for (const siMatch of xml.matchAll(/<(?:[\w.-]+:)?si\b[^>]*>([\s\S]*?)<\/(?:[\w.-]+:)?si>/gi)) {
     strings.push(extractTextRuns(siMatch[1]));
   }
   return strings;
@@ -318,13 +318,13 @@ function parseSharedStringsXml(xml: string): string[] {
 function parseWorksheetXml(xml: string, sharedStrings: string[]): string[][] {
   const rows: string[][] = [];
 
-  for (const rowMatch of xml.matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/gi)) {
+  for (const rowMatch of xml.matchAll(/<(?:[\w.-]+:)?row\b[^>]*>([\s\S]*?)<\/(?:[\w.-]+:)?row>/gi)) {
     const rowBody = rowMatch[1];
     const rowCells: string[] = [];
     let nextCol = 0;
 
     for (const cellMatch of rowBody.matchAll(
-      /<c\b([^>]*)(?:\/>|>([\s\S]*?)<\/c>)/gi
+      /<(?:[\w.-]+:)?c\b([^>]*)(?:\/>|>([\s\S]*?)<\/(?:[\w.-]+:)?c>)/gi
     )) {
       const attrs = cellMatch[1];
       const body = cellMatch[2] ?? "";
@@ -342,7 +342,7 @@ function parseWorksheetXml(xml: string, sharedStrings: string[]): string[][] {
       let value = "";
 
       if (cellType === "s") {
-        const vMatch = /<v\b[^>]*>([\s\S]*?)<\/v>/i.exec(body);
+        const vMatch = /<(?:[\w.-]+:)?v\b[^>]*>([\s\S]*?)<\/(?:[\w.-]+:)?v>/i.exec(body);
         if (vMatch) {
           const idx = Number.parseInt(vMatch[1].trim(), 10);
           value = Number.isNaN(idx) ? "" : (sharedStrings[idx] ?? "");
@@ -350,7 +350,7 @@ function parseWorksheetXml(xml: string, sharedStrings: string[]): string[][] {
       } else if (cellType === "inlineStr") {
         value = extractTextRuns(body);
       } else {
-        const vMatch = /<v\b[^>]*>([\s\S]*?)<\/v>/i.exec(body);
+        const vMatch = /<(?:[\w.-]+:)?v\b[^>]*>([\s\S]*?)<\/(?:[\w.-]+:)?v>/i.exec(body);
         if (vMatch) {
           value = decodeXmlEntities(vMatch[1]);
         }
@@ -367,7 +367,7 @@ function parseWorksheetXml(xml: string, sharedStrings: string[]): string[][] {
 
 function extractTextRuns(xmlFragment: string): string {
   let out = "";
-  for (const tMatch of xmlFragment.matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/gi)) {
+  for (const tMatch of xmlFragment.matchAll(/<(?:[\w.-]+:)?t\b[^>]*>([\s\S]*?)<\/(?:[\w.-]+:)?t>/gi)) {
     out += decodeXmlEntities(tMatch[1]);
   }
   return out;

@@ -29,6 +29,20 @@ it("builds a client-side ZIP with exact source bytes and (1), (2) collision suff
   expect(unpacked["Acme Corp.png"]).toEqual(bytesC);
 });
 
+it("includes an optional spreadsheet report with final filenames and literal text", async () => {
+  const inputs = [
+    { file: new File(["a"], "=1+1.pdf"), targetName: "Acme" },
+    { file: new File(["b"], 'scan,"2".pdf'), targetName: "Acme", wasHumanEdited: true },
+  ];
+  const zip = await buildRenamedZip(inputs, { includeRenameReport: true });
+  const files = unzipSync(new Uint8Array(await zip.arrayBuffer()));
+  expect(new TextDecoder().decode(files["rename-report.csv"])).toBe(
+    "Original filename,New filename,Status\r\n\"'=1+1.pdf\",\"Acme.pdf\",\"Renamed\"\r\n" +
+    "\"scan,\"\"2\"\".pdf\",\"Acme (1).pdf\",\"Edited\"",
+  );
+  expect(files["audit_manifest.json"]).toBeUndefined();
+});
+
 it("rejects empty export batches", async () => {
   await expect(buildRenamedZip([])).rejects.toThrow("at least one");
 });
@@ -52,6 +66,7 @@ it("uses identical date and duplicate handling for ZIP and folder exports", asyn
   const written: string[] = [];
   vi.stubGlobal("window", {
     showDirectoryPicker: async () => ({
+      async *keys() {},
       getFileHandle: async (name: string) => ({
         createWritable: async () => ({
           write: async () => written.push(name),
@@ -84,6 +99,7 @@ it("opts into the same collision-resolved manifest in ZIP and folder without cou
   const written = new Map<string, Uint8Array>();
   vi.stubGlobal("window", {
     showDirectoryPicker: async () => ({
+      async *keys() { yield* written.keys(); },
       getFileHandle: async (name: string, opts?: FileSystemGetFileOptions) => {
         if (!opts?.create && !written.has(name)) throw new DOMException("missing", "NotFoundError");
         return { createWritable: async () => ({
@@ -98,7 +114,13 @@ it("opts into the same collision-resolved manifest in ZIP and folder without cou
       savedCount: 2, filenames: ["Acme.pdf", "Acme (1).pdf"],
     });
     expect(written.get("audit_manifest.json")).toEqual(manifest);
-    await expect(saveBatchToFolder(items, options)).rejects.toThrow("already exists");
+    expect(await saveBatchToFolder(items, options)).toEqual({
+      savedCount: 2, filenames: ["Acme (2).pdf", "Acme (3).pdf"],
+    });
+    expect(written.get("audit_manifest.json")).toEqual(manifest);
+    const nextManifest = JSON.parse(new TextDecoder().decode(written.get("audit_manifest (1).json")));
+    expect(nextManifest.files.map((file: { final_filename: string }) => file.final_filename))
+      .toEqual(["Acme (2).pdf", "Acme (3).pdf"]);
   } finally {
     vi.unstubAllGlobals();
   }

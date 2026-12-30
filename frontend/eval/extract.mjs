@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { extractPdf } from "../src/lib/ocr/pdf-extract";
 
 const root = dirname(fileURLToPath(import.meta.resolve("pdfjs-dist/package.json")));
+const assetDirectory = name => join(root, name).replaceAll("\\", "/") + "/";
 
 // Only expose the labeled filing page, even when its host PDF is a whole report.
 export async function extractPage(bytes, page, recognize) {
@@ -14,9 +15,9 @@ export async function extractPage(bytes, page, recognize) {
     getDocument(options) {
       const task = pdf.getDocument({
         ...options,
-        wasmUrl: join(root, "wasm/"),
-        standardFontDataUrl: join(root, "standard_fonts/"),
-        cMapUrl: join(root, "cmaps/"),
+        wasmUrl: assetDirectory("wasm"),
+        standardFontDataUrl: assetDirectory("standard_fonts"),
+        cMapUrl: assetDirectory("cmaps"),
       });
       return {
         promise: task.promise.then(doc => ({ numPages: 1, getPage: () => doc.getPage(page) })),
