@@ -2,9 +2,9 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "DocRename AI — Document OCR & Auto-Renaming",
+  title: "DocRename AI — Rename your documents",
   description:
-    "Deterministic local OCR, corporate registry matching, and optional structured-output LLM fallback.",
+    "Rename PDFs and images by company name. Review suggested names and download your documents together.",
 };
 
 export const viewport: Viewport = {

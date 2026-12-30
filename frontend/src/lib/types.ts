@@ -55,5 +55,6 @@ export interface DocumentItem {
   analysis?: AnalyzeDocumentResponse;
   editedName: string;
   approved: boolean;
+  reviewApprovedAt?: string;
   isDuplicate: boolean;
 }

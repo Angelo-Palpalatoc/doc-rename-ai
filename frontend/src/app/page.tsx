@@ -1,24 +1,24 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AppLogo,
   AttachmentIcon,
   HouseIcon,
 } from "@/components/AuthenticIcons";
+import { Camera, LockKeyhole, Upload } from "lucide-react";
+import { BatchReview } from "@/components/BatchReview";
 import { PreviewModal } from "@/components/PreviewModal";
 import {
   analyzeDocument,
-  exportRenamedZip,
   fetchHealth,
   uploadCompanyList,
-  type LocalRuntimeTelemetry,
 } from "@/lib/api";
-import { saveBatchToFolder, supportsFolderExport } from "@/lib/export";
 import { clearCompanies, confirmedCompany, loadCompanies, rememberCompany } from "@/lib/company-memory";
-import { editStats, reviewReasons, wasHumanEdited } from "@/lib/review";
+import { reviewReasons } from "@/lib/review";
 import { allocateFilename } from "@/lib/rules";
-import { clearModelCache, getModelCacheStatus } from "@/lib/model-loader";
+import { filenameFormats, formattedStem, type FilenameFormat } from "@/lib/filename-format";
+import { clearModelCache } from "@/lib/model-loader";
 import type { DocumentItem, HealthResponse } from "@/lib/types";
 
 type AppScreen = "HOME" | "SINGLE" | "BATCH";
@@ -37,22 +37,28 @@ function makeId(): string {
     : `doc-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-function exportItem(item: DocumentItem, approvedAt?: string) {
+function makeDocument(file: File): DocumentItem {
   return {
-    file: item.file,
-    analysis: item.analysis,
-    targetName: item.editedName.trim(),
-    documentDate: item.isDuplicate ? null : item.analysis?.document_date,
-    sha256: item.analysis?.sha256,
-    wasHumanEdited: wasHumanEdited(item.editedName, item.analysis?.suggested_name),
-    approvedAt: approvedAt ?? new Date().toISOString(),
+    id: makeId(), file, previewUrl: URL.createObjectURL(file), status: "analyzing",
+    editedName: "", approved: false, isDuplicate: false,
   };
 }
 
-function saveProposal(item: DocumentItem | null | undefined, history: HistoryEntry[]) {
+function isSupported(file: File) {
+  return /\.(pdf|png|jpe?g)$/i.test(file.name);
+}
+
+function exportItem(item: DocumentItem, format: FilenameFormat) {
+  return {
+    targetName: formattedStem(item.editedName, item.analysis?.document_date, format),
+    documentDate: item.isDuplicate || format !== "company" ? null : item.analysis?.document_date,
+  };
+}
+
+function saveProposal(item: DocumentItem | null | undefined, history: HistoryEntry[], format: FilenameFormat) {
   if (!item?.analysis) return { filename: "", error: "" };
   try {
-    const { targetName, documentDate } = exportItem(item);
+    const { targetName, documentDate } = exportItem(item, format);
     const filename = allocateFilename(
       targetName, item.analysis.extension, history.map(entry => entry.target),
       history.some(entry => entry.sha256 === item.analysis?.sha256) ? null : documentDate,
@@ -68,12 +74,12 @@ function CompanyConfirmation({ suggestion }: { suggestion?: string | null }) {
   return (
     <div className="space-y-2 text-sm text-[#162B43]">
       <label className="block">
-        Company name for local memory
+        Company name to remember
         <input name="company" defaultValue={suggestion ?? ""} maxLength={180}
           className="mt-1 w-full rounded-lg border p-2" />
       </label>
       <label>
-        <input type="checkbox" name="confirmed" /> I confirm this company name and want to remember it in this browser
+        <input type="checkbox" name="confirmed" /> Remember this company name in this browser
       </label>
     </div>
   );
@@ -82,27 +88,13 @@ function CompanyConfirmation({ suggestion }: { suggestion?: string | null }) {
 function ReviewStatus({ item }: { item: DocumentItem }) {
   if (item.status !== "ready" || !item.analysis) return null;
   const reasons = reviewReasons(item);
-  const { confidence, ocr_confidence } = item.analysis;
-  return (
-    <div className="space-y-1 text-xs tabular-nums text-neutral-700">
-      <p>
-        Match {Math.round(confidence * 100)}%
-        {ocr_confidence != null && ` · OCR ${Math.round(ocr_confidence * 100)}%`}
-      </p>
-      {reasons.length > 0 && (
-        <p className="font-medium text-amber-900">Needs Review · {reasons.join(" · ")}</p>
-      )}
-    </div>
-  );
+  return reasons.length ? <p className="mb-2 text-sm text-amber-800">Check the company name before saving.</p> : null;
 }
 
 export default function HomePage() {
   const [screen, setScreen] = useState<AppScreen>("HOME");
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [useLlmFallback, setUseLlmFallback] = useState(false);
-  const [localEngine, setLocalEngine] = useState<LocalRuntimeTelemetry | null>(null);
-  const [modelsCached, setModelsCached] = useState(false);
-  const [canSaveToFolder, setCanSaveToFolder] = useState(false);
 
   const [verified, setVerified] = useState<string[]>([]);
   const [memoryError, setMemoryError] = useState<string | null>(null);
@@ -133,9 +125,6 @@ export default function HomePage() {
   // Single Document state
   const [singleItem, setSingleItem] = useState<DocumentItem | null>(null);
   const [singleProgress, setSingleProgress] = useState<number | null>(null);
-  const [singleStageLabel, setSingleStageLabel] = useState<string>(
-    "Working locally…"
-  );
   const [singleSavedName, setSingleSavedName] = useState<string | null>(null);
   const [singleConfirmOpen, setSingleConfirmOpen] = useState(false);
   const [singleEvidenceOpen, setSingleEvidenceOpen] = useState(false);
@@ -143,12 +132,9 @@ export default function HomePage() {
 
   // Batch Files state
   const [batchItems, setBatchItems] = useState<DocumentItem[]>([]);
-  const [batchStarted, setBatchStarted] = useState(false);
-  const [batchConfirmId, setBatchConfirmId] = useState<string | null>(null);
-  const [reviewOnly, setReviewOnly] = useState(false);
-  const [includeAuditManifest, setIncludeAuditManifest] = useState(false);
-  const [batchExporting, setBatchExporting] = useState(false);
-  const [batchSavingFolder, setBatchSavingFolder] = useState(false);
+  const [skippedIds, setSkippedIds] = useState<string[]>([]);
+  const [format, setFormat] = useState<FilenameFormat>("company");
+  const [dragging, setDragging] = useState(false);
 
   // Shared dialogs, history, snackbar, viewer
   const [history, setHistory] = useState<HistoryEntry[]>([]);
@@ -160,22 +146,18 @@ export default function HomePage() {
 
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const batchInputRef = useRef<HTMLInputElement>(null);
   const companyListInputRef = useRef<HTMLInputElement>(null);
   const singleNameInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     updateMemory(loadCompanies, "Could not read saved names. Check browser storage or clear saved names.");
-    fetchHealth()
-      .then((h) => {
-        setHealth(h);
-        setUseLlmFallback(Boolean(h.llm_configured));
-      })
-      .catch(() => setHealth(null));
-    getModelCacheStatus()
-      .then((s) => setModelsCached(s.cached))
-      .catch(() => setModelsCached(false));
-    setCanSaveToFolder(supportsFolderExport());
+    fetchHealth().then(setHealth).catch(() => setHealth(null));
+    try {
+      const saved = localStorage.getItem("docrename-filename-format");
+      if (filenameFormats.some(option => option.value === saved)) setFormat(saved as FilenameFormat);
+    } catch {
+      // The current session still works when browser storage is unavailable.
+    }
   }, []);
 
   useEffect(() => {
@@ -189,89 +171,39 @@ export default function HomePage() {
     [history]
   );
 
-  const handleSelectSingleFile = (file: File) => {
-    setInlineError(null);
-    setSingleSavedName(null);
-    setSingleConfirmOpen(false);
-    setMoreMenuOpen(false);
-    if (singleItem?.previewUrl) URL.revokeObjectURL(singleItem.previewUrl);
-
-    setSingleItem({
-      id: makeId(),
-      file,
-      previewUrl: URL.createObjectURL(file),
-      status: "ready",
-      editedName: "",
-      approved: false,
-      isDuplicate: false,
-    });
-  };
-
-  const [loadingSample, setLoadingSample] = useState(false);
-  const trySample = async () => {
-    if (singleItem || loadingSample) return;
-    setLoadingSample(true);
-    setInlineError(null);
-    try {
-      const response = await fetch("/sample-certificate.pdf");
-      if (!response.ok || !response.headers.get("content-type")?.includes("application/pdf")) {
-        throw new Error("Sample unavailable");
-      }
-      const file = new File([await response.blob()], "scan_001.pdf", { type: "application/pdf" });
-      handleSelectSingleFile(file);
-      setScreen("SINGLE");
-      setSnackbarMessage("Choose Read company name to review the sample.");
-    } catch {
-      setInlineError("Could not load the sample. Retry or choose a file from your device.");
-    } finally {
-      setLoadingSample(false);
-    }
-  };
-
-  const handleAnalyzeSingle = useCallback(async () => {
-    if (!singleItem) return;
+  const analyzeSingle = async (item: DocumentItem) => {
     setInlineError(null);
     setSingleSavedName(null);
     setSingleProgress(5);
-    setSingleStageLabel("Reading document locally…");
-    setSingleItem((prev) => (prev ? { ...prev, status: "analyzing" } : prev));
-
+    setSingleItem({ ...item, status: "analyzing", analysis: undefined });
     try {
-      const analysis = await analyzeDocument(
-        singleItem.file,
-        companies,
-        useLlmFallback,
-        (pct, label, telemetry) => {
-          setSingleProgress(pct);
-          setSingleStageLabel(label);
-          if (telemetry) {
-            setLocalEngine(telemetry);
-            setModelsCached(true);
-          }
-        },
-        verified
-      );
-      const isDuplicate = savedHashes.has(analysis.sha256);
-      setSingleItem((prev) =>
-        prev
-          ? {
-              ...prev,
-              status: "ready",
-              analysis,
-              editedName: analysis.suggested_name ?? "",
-              isDuplicate,
-            }
-          : prev
-      );
-    } catch (err) {
-      const msg =
-        err instanceof Error ? err.message : "Failed to read company name.";
-      setInlineError(msg);
-      setSingleItem((prev) =>
-        prev ? { ...prev, status: "error", error: msg } : prev
-      );
+      const analysis = await analyzeDocument(item.file, companies, useLlmFallback, setSingleProgress, verified);
+      setSingleItem({
+        ...item, status: "ready", analysis, editedName: analysis.suggested_name ?? "",
+        isDuplicate: savedHashes.has(analysis.sha256),
+      });
+    } catch {
+      setInlineError("Couldn’t read this file. Try again or choose a different document.");
+      setSingleItem({ ...item, status: "error", analysis: undefined });
     }
-  }, [companies, savedHashes, singleItem, useLlmFallback, verified]);
+  };
+
+  const handleAnalyzeSingle = () => {
+    if (singleItem) void analyzeSingle(singleItem);
+  };
+
+  const handleSelectSingleFile = (file: File) => {
+    if (working) return;
+    if (!isSupported(file)) {
+      setInlineError("Choose a PDF, JPG or PNG file.");
+      return;
+    }
+    setSingleConfirmOpen(false);
+    setMoreMenuOpen(false);
+    if (singleItem?.previewUrl) URL.revokeObjectURL(singleItem.previewUrl);
+    setScreen("SINGLE");
+    void analyzeSingle(makeDocument(file));
+  };
 
   const triggerDownload = (file: File, filename: string) => {
     const url = URL.createObjectURL(file);
@@ -308,183 +240,119 @@ export default function HomePage() {
     setSnackbarMessage("✓ File saved");
   };
 
-  const handleSelectBatchFiles = (fileList: FileList | File[]) => {
-    const incoming = Array.from(fileList);
-    if (incoming.length === 0) return;
-    setInlineError(null);
-    setBatchStarted(false);
-    setReviewOnly(false);
-    setIncludeAuditManifest(false);
-
-    for (const old of batchItems) {
-      if (old.previewUrl) URL.revokeObjectURL(old.previewUrl);
-    }
-
-    setBatchItems(
-      incoming.map((file) => ({
-        id: makeId(),
-        file,
-        previewUrl: URL.createObjectURL(file),
-        status: "ready",
-        editedName: "",
-        approved: false,
-        isDuplicate: false,
-      }))
-    );
-  };
-
-  const handleStartBatch = async () => {
-    if (batchItems.length === 0) return;
-    setInlineError(null);
-    setBatchStarted(true);
-
-    setBatchItems((prev) =>
-      prev.map((item) => ({
-        ...item, status: "analyzing", error: undefined, analysis: undefined,
-        approved: false, isDuplicate: false,
-      }))
-    );
-
-    const seenInBatch = new Set<string>(savedHashes);
-
-    for (const entry of batchItems) {
+  const analyzeBatch = async (items: DocumentItem[], previous: DocumentItem[]) => {
+    const seen = new Set(savedHashes);
+    for (const item of previous) if (item.analysis) seen.add(item.analysis.sha256);
+    for (const entry of items) {
       try {
-        const analysis = await analyzeDocument(
-          entry.file,
-          companies,
-          useLlmFallback,
-          (_pct, _label, telemetry) => {
-            if (telemetry) {
-              setLocalEngine(telemetry);
-              setModelsCached(true);
-            }
-          },
-          verified
-        );
-        const isDuplicate = seenInBatch.has(analysis.sha256);
-        seenInBatch.add(analysis.sha256);
-
-        setBatchItems((prev) =>
-          prev.map((item) =>
-            item.id === entry.id
-              ? {
-                  ...item,
-                  status: "ready",
-                  analysis,
-                  editedName: analysis.suggested_name ?? "",
-                  isDuplicate,
-                }
-              : item
-          )
-        );
-      } catch (err) {
-        setBatchItems((prev) =>
-          prev.map((item) =>
-            item.id === entry.id
-              ? {
-                  ...item,
-                  status: "error",
-                  error:
-                    err instanceof Error ? err.message : "Analysis failed.",
-                }
-              : item
-          )
-        );
+        const analysis = await analyzeDocument(entry.file, companies, useLlmFallback, undefined, verified);
+        const isDuplicate = seen.has(analysis.sha256);
+        seen.add(analysis.sha256);
+        setBatchItems(prev => prev.map(item => item.id === entry.id ? {
+          ...item, status: "ready", analysis, editedName: analysis.suggested_name ?? "", isDuplicate,
+        } : item));
+      } catch {
+        setBatchItems(prev => prev.map(item => item.id === entry.id ? { ...item, status: "error" } : item));
       }
     }
   };
 
-  const handleConfirmBatchSave = (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (!batchConfirmId) return;
-    const item = batchItems.find((i) => i.id === batchConfirmId);
-    if (!item || !item.analysis) return;
+  const handleFiles = (files: File[], append: boolean) => {
+    if (working || !files.length) return;
+    const supported = files.filter(isSupported);
+    if (!supported.length) {
+      setInlineError("Choose PDF, JPG or PNG files.");
+      return;
+    }
+    if (files.length === 1 && !append) {
+      handleSelectSingleFile(supported[0]);
+      return;
+    }
 
-    const target = batchProposal.filename;
-    if (!target) return;
+    const previous = append ? batchItems : [];
+    if (!append) {
+      batchItems.forEach(item => { if (item.previewUrl) URL.revokeObjectURL(item.previewUrl); });
+      setSkippedIds([]);
+    }
+    const incoming = supported.map(makeDocument);
+    setBatchItems([...previous, ...incoming]);
+    setInlineError(supported.length < files.length ? "Some files were skipped. Choose PDF, JPG or PNG files." : null);
+    setScreen("BATCH");
+    void analyzeBatch(incoming, previous);
+  };
 
-    triggerDownload(item.file, target);
-    remember(event.currentTarget);
-    setHistory((prev) => [
+  const retryBatchItem = (item: DocumentItem) => {
+    if (working) return;
+    setBatchItems(prev => prev.map(doc => doc.id === item.id ? { ...doc, status: "analyzing" } : doc));
+    void analyzeBatch([item], batchItems.filter(doc => doc.id !== item.id));
+  };
+
+  const approveAndSaveBatchItem = (id: string) => {
+    const item = batchItems.find(doc => doc.id === id);
+    if (!item || item.status !== "ready" || !item.analysis || item.reviewApprovedAt) return;
+    const { filename } = saveProposal(item, history, format);
+    if (!filename) return;
+
+    triggerDownload(item.file, filename);
+    const now = new Date();
+    setHistory(prev => [
       {
         id: makeId(),
-        target,
+        target: filename,
         source: item.file.name,
-        timestamp: new Date().toLocaleTimeString([], {
-          hour: "2-digit",
-          minute: "2-digit",
-        }),
+        timestamp: now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
         sha256: item.analysis!.sha256,
       },
       ...prev,
     ]);
-    setBatchItems((prev) =>
-      prev.map((doc) =>
-        doc.id === item.id ? { ...doc, approved: true } : doc
-      )
-    );
-    setBatchConfirmId(null);
-    setSnackbarMessage("✓ File saved");
+    setBatchItems(prev => prev.map(doc => doc.id === id ? {
+      ...doc, approved: true, reviewApprovedAt: now.toISOString(),
+    } : doc));
+    setSnackbarMessage(`Downloaded ${filename}`);
   };
 
-  const handleBatchExportZip = async () => {
-    const ready = batchItems.filter(
-      (i) => i.status === "ready" && i.analysis && i.editedName.trim()
-    );
-    if (ready.length === 0) return;
-
-    setBatchExporting(true);
-    setInlineError(null);
-    try {
-      const exportedAt = new Date().toISOString();
-      const blob = await exportRenamedZip(
-        ready.map(item => exportItem(item, exportedAt)), { includeAuditManifest }
-      );
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = "renamed-documents.zip";
-      a.click();
-      URL.revokeObjectURL(url);
-      setSnackbarMessage(`✓ Exported ${ready.length} files as ZIP`);
-    } catch (err) {
-      setInlineError(
-        err instanceof Error ? err.message : "Failed to export ZIP."
-      );
-    } finally {
-      setBatchExporting(false);
-    }
+  const editBatchName = (id: string, name: string) => {
+    setBatchItems(prev => prev.map(item => item.id === id ? {
+      ...item, editedName: name, approved: false, reviewApprovedAt: undefined,
+    } : item));
   };
 
-  const handleBatchSaveToFolder = async () => {
-    const ready = batchItems.filter(
-      (i) => i.status === "ready" && i.analysis && i.editedName.trim()
-    );
-    if (ready.length === 0) return;
+  const skipBatchItem = (id: string) => {
+    setSkippedIds(prev => prev.includes(id) ? prev : [...prev, id]);
+    setBatchItems(prev => prev.map(item => item.id === id ? { ...item, approved: false, reviewApprovedAt: undefined } : item));
+  };
 
-    setBatchSavingFolder(true);
-    setInlineError(null);
-    try {
-      const exportedAt = new Date().toISOString();
-      const saved = await saveBatchToFolder(
-        ready.map(item => exportItem(item, exportedAt)), { includeAuditManifest }
-      );
-      if (saved) {
-        setSnackbarMessage(`✓ Saved ${saved.savedCount} files to folder`);
-      }
-    } catch (err) {
-      setInlineError(
-        err instanceof Error ? err.message : "Failed to save files to folder."
-      );
-    } finally {
-      setBatchSavingFolder(false);
-    }
+  const restoreSkipped = () => {
+    setSkippedIds([]);
+  };
+
+  const clearSkipped = () => {
+    const skippedSet = new Set(skippedIds);
+    batchItems.forEach(item => {
+      if (skippedSet.has(item.id) && item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+    });
+    const remaining = batchItems.filter(item => !skippedSet.has(item.id));
+    setBatchItems(remaining);
+    setSkippedIds([]);
+    if (remaining.length === 0) setScreen("HOME");
+  };
+
+  const clearBatch = () => {
+    if (working) return;
+    batchItems.forEach(item => {
+      if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+    });
+    setBatchItems([]);
+    setSkippedIds([]);
+    setScreen("HOME");
+    setSnackbarMessage("Batch cleared");
   };
 
   const handleImportCompanyList = async (file: File) => {
     setInlineError(null);
     try {
       const res = await uploadCompanyList(file);
+      if (res.companies.length === 0) throw new Error("No company names found in this file.");
       setCompanies(res.companies);
       setCompanyFilename(res.source_filename);
     } catch (err) {
@@ -494,14 +362,29 @@ export default function HomePage() {
     }
   };
 
-  const { filename: singleProposal, error: singleNameError } = saveProposal(singleItem, history);
+  const { filename: singleProposal, error: singleNameError } = saveProposal(singleItem, history, format);
   const singleBusy = singleItem?.status === "analyzing";
-  const hasExportableFiles = batchItems.some(item => item.status === "ready" && item.analysis && item.editedName.trim());
-  const reviewItems = batchItems.filter(item => reviewReasons(item).length > 0);
-  const stats = editStats(batchItems);
-  const batchCompletedCount = batchItems.filter((i) => i.approved).length;
-  const batchConfirmItem = batchItems.find((i) => i.id === batchConfirmId);
-  const batchProposal = saveProposal(batchConfirmItem, history);
+  const batchBusy = batchItems.some(item => item.status === "analyzing");
+  const working = singleBusy || batchBusy;
+  const batchRows = batchItems.map(item => {
+    const proposal = saveProposal(item, history, format);
+    return {
+      item,
+      name: proposal.filename,
+      canApprove: item.status === "ready" && !!proposal.filename,
+      skipped: skippedIds.includes(item.id),
+    };
+  });
+
+  const changeFormat = (value: FilenameFormat) => {
+    if (value === format) return;
+    setFormat(value);
+    try {
+      localStorage.setItem("docrename-filename-format", value);
+    } catch {
+      // The selected format still works for the current session.
+    }
+  };
 
   const companyListRow = (
     <>
@@ -562,25 +445,10 @@ export default function HomePage() {
         }}
       />
       <input
-        ref={fileInputRef}
-        type="file"
-        accept=".pdf,.png,.jpg,.jpeg"
-        className="hidden"
-        onChange={(e) => {
-          const f = e.target.files?.[0];
-          if (f) handleSelectSingleFile(f);
-          e.target.value = "";
-        }}
-      />
-      <input
-        ref={batchInputRef}
-        type="file"
-        multiple
-        accept=".pdf,.png,.jpg,.jpeg"
-        className="hidden"
-        onChange={(e) => {
-          if (e.target.files) handleSelectBatchFiles(e.target.files);
-          e.target.value = "";
+        ref={fileInputRef} type="file" multiple accept=".pdf,.png,.jpg,.jpeg" className="hidden"
+        onChange={event => {
+          handleFiles(Array.from(event.currentTarget.files ?? []), screen === "BATCH");
+          event.currentTarget.value = "";
         }}
       />
       <input
@@ -606,6 +474,7 @@ export default function HomePage() {
                 setInlineError(null);
               }}
               aria-label="Home"
+              disabled={working}
               className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[#0054A4] hover:bg-[#0054A4]/10"
             >
               <HouseIcon className="h-6 w-6" />
@@ -620,48 +489,8 @@ export default function HomePage() {
                   DocRename AI
                 </h1>
               </div>
-              <p className="text-[11px] text-[#536477]">
-                Scan · Review · Save a copy
-              </p>
             </div>
 
-            <div className="flex items-center gap-2">
-              <span
-                title={
-                  localEngine
-                    ? `Running 100% on your device via ${localEngine.provider === "webgpu" ? "WebGPU" : "WASM CPU"}${modelsCached ? " · Models cached" : ""}`
-                    : modelsCached
-                      ? "100% on-device browser OCR · Models cached locally"
-                      : "100% on-device browser OCR (files never leave your device)"
-                }
-                className="hidden rounded-full border border-slate-200 bg-[#F3F6FA] px-2.5 py-1 text-[11px] font-medium text-[#162B43] sm:inline-flex"
-              >
-                {localEngine
-                  ? localEngine.provider === "webgpu"
-                    ? "Local · WebGPU"
-                    : "Local · CPU"
-                  : modelsCached
-                    ? "Local · Cached"
-                    : "Local"}
-              </span>
-              <button
-                type="button"
-                disabled={Boolean(health && !health.llm_configured)}
-                onClick={() => setUseLlmFallback((v) => !v)}
-                title={
-                  health && !health.llm_configured
-                    ? "Optional AI fallback is not configured on this deployment — running 100% on-device"
-                    : "Send short text excerpt (never raw files) to AI fallback only when rules cannot identify the company"
-                }
-                className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
-                  useLlmFallback
-                    ? "border-[#0054A4]/30 bg-[#0054A4]/10 text-[#0054A4]"
-                    : "border-slate-300 bg-slate-100 text-[#536477]"
-                }`}
-              >
-                AI: {useLlmFallback ? "On" : "Off"}
-              </button>
-            </div>
           </div>
         </div>
       </header>
@@ -672,7 +501,7 @@ export default function HomePage() {
         {singleBusy && (
           <div className="space-y-1.5">
             <div className="flex items-center justify-between text-xs font-semibold text-[#0054A4]">
-              <span>{singleStageLabel}</span>
+              <span>Reading document…</span>
               {singleProgress !== null && <span>{singleProgress}%</span>}
             </div>
             <div className="h-1 w-full overflow-hidden rounded-full bg-[#0054A4]/20">
@@ -691,7 +520,7 @@ export default function HomePage() {
         {/* Inline Error Notice */}
         {inlineError && (
           <div className="flex items-center justify-between gap-2 rounded-[10px] bg-[#B51F32]/[0.08] px-3 py-2.5">
-            <p className="text-sm font-medium text-[#B51F32]">{inlineError}</p>
+            <p role="alert" className="text-sm font-medium text-[#B51F32]">{inlineError}</p>
             <button
               type="button"
               onClick={() => setInlineError(null)}
@@ -703,47 +532,39 @@ export default function HomePage() {
           </div>
         )}
 
-        {/* HOME SCREEN (mirrors DemoScreen.kt lines 220-228) */}
         {screen === "HOME" && (
-          <div className="mx-auto flex w-full max-w-lg flex-col gap-3 pt-2">
-            <h2 className="text-xl font-bold text-[#162B43]">
-              How would you like to start?
-            </h2>
-
-            {!singleItem && (
-                <section className="rounded-2xl border border-blue-200 bg-blue-50 p-4 text-[#162B43]">
-                  <h3 className="font-semibold">From scan_001.pdf to a company name</h3>
-                  <p className="my-2 text-sm">Open a fictional certificate, then choose <strong>Read company name</strong>. Check the suggestion against Northstar Logistics Corporation before saving a copy.</p>
-                  <button type="button" disabled={loadingSample} onClick={trySample}
-                    className="w-full rounded-full border border-[#0054A4] bg-white px-4 py-3 text-sm font-semibold text-[#0054A4] hover:bg-blue-100 disabled:opacity-60">
-                    {loadingSample ? "Opening example…" : "Try a sample document"}
-                  </button>
-                  <p className="mt-2 text-xs text-[#536477]">No upload needed. Local rules read the PDF text. OCR handles images. Optional AI can help with uncertain matches.</p>
-                </section>
-              )}
-              <section className="rounded-2xl bg-white p-4 shadow-xs space-y-2.5">
-              <button
-                type="button"
-                disabled={loadingSample}
-                  onClick={() => setScreen("SINGLE")}
-                className="w-full rounded-full bg-[#0054A4] px-5 py-3 text-sm font-semibold text-white shadow-xs hover:bg-[#00468a]"
-              >
-                {singleItem ? "Continue Single Document" : "Single Document"}
+          <section className="mx-auto w-full max-w-xl py-10 text-center sm:py-14">
+            <h2 className="text-3xl font-semibold tracking-tight sm:text-4xl">Rename your documents</h2>
+            <p className="mt-3 text-sm text-slate-600 sm:text-base">Choose files, review the suggested names, and save renamed copies.</p>
+            <div
+              onDragOver={event => { event.preventDefault(); setDragging(true); }}
+              onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDragging(false); }}
+              onDrop={event => {
+                event.preventDefault();
+                setDragging(false);
+                handleFiles(Array.from(event.dataTransfer.files), false);
+              }}
+              className={`mt-7 rounded-2xl border-2 border-dashed p-8 sm:p-10 ${dragging ? "border-[#0054A4] bg-blue-50" : "border-slate-300 bg-white"}`}
+            >
+              <Upload aria-hidden="true" className="mx-auto mb-4 text-[#0054A4]" size={30} />
+              <p className="text-sm font-medium">Drag and drop files here</p>
+              <button type="button" onClick={() => fileInputRef.current?.click()}
+                className="mt-4 min-h-11 rounded-lg bg-[#0054A4] px-6 text-sm font-semibold text-white hover:bg-[#00468a]">
+                Choose files
               </button>
-              <p className="text-xs text-[#536477]">Camera, photo or file</p>
-            </section>
-
-            <section className="rounded-2xl bg-white p-4 shadow-xs">
-              <button
-                type="button"
-                disabled={loadingSample}
-                  onClick={() => setScreen("BATCH")}
-                className="w-full rounded-full border border-[#0054A4] bg-white px-5 py-3 text-sm font-semibold text-[#0054A4] hover:bg-[#0054A4]/5"
-              >
-                Batch files
+              <p className="mt-3 text-xs text-slate-600">PDF, JPG, PNG</p>
+            </div>
+            <p className="mt-4 flex items-center justify-center gap-2 text-sm text-slate-600">
+              <LockKeyhole aria-hidden="true" size={15} /> Your original files stay on your device.
+            </p>
+            <div className="mt-4 flex flex-wrap justify-center gap-3 text-sm font-semibold text-[#0054A4]">
+              <button type="button" className="flex min-h-10 items-center gap-2 px-2 hover:underline" onClick={() => cameraInputRef.current?.click()}>
+                <Camera size={16} aria-hidden="true" /> Use camera
               </button>
-            </section>
-          </div>
+              {batchItems.length > 0 && <button type="button" className="min-h-10 px-2 hover:underline" onClick={() => setScreen("BATCH")}>Resume batch</button>}
+              {singleItem && <button type="button" className="min-h-10 px-2 hover:underline" onClick={() => setScreen("SINGLE")}>Resume single file</button>}
+            </div>
+          </section>
         )}
 
         {/* SINGLE DOCUMENT SCREEN (mirrors DemoScreen.kt lines 236-278) */}
@@ -841,11 +662,10 @@ export default function HomePage() {
               {singleItem?.isDuplicate && !singleSavedName && (
                 <div className="rounded-[10px] bg-[#805300]/[0.08] px-3.5 py-3 space-y-1">
                   <p className="text-sm font-semibold text-[#805300]">
-                    Document already renamed
+                    This file was renamed earlier
                   </p>
                   <p className="text-xs text-[#536477]">
-                    Matching SHA-256 file content was already exported in this
-                    session.
+                    You can save another copy if you need one.
                   </p>
                 </div>
               )}
@@ -859,12 +679,12 @@ export default function HomePage() {
                     onClick={handleAnalyzeSingle}
                     className="w-full rounded-full bg-[#0054A4] px-5 py-3 text-sm font-semibold text-white shadow-xs hover:bg-[#00468a]"
                   >
-                    Read company name
+                    Try again
                   </button>
                 )}
 
               {singleItem?.analysis &&
-                !singleItem.isDuplicate &&
+                !singleBusy &&
                 !singleSavedName && (
                   <div className="rounded-2xl bg-white p-4 shadow-xs space-y-4">
                     <div>
@@ -923,7 +743,7 @@ export default function HomePage() {
                                 }}
                                 className="block min-h-[40px] w-full px-3.5 py-2 text-left text-sm text-[#162B43] hover:bg-[#F3F6FA]"
                               >
-                                OCR evidence
+                                Document text
                               </button>
                               <button
                                 type="button"
@@ -975,206 +795,47 @@ export default function HomePage() {
           </div>
         )}
 
-        {/* BATCH FILES SCREEN (mirrors BatchScreen.kt) */}
         {screen === "BATCH" && (
-          <div className="mx-auto flex w-full max-w-2xl flex-col gap-3">
-            <div className="rounded-2xl bg-white px-4 py-3 shadow-xs space-y-2">
-              <div className="flex items-center justify-between gap-3 py-1">
-                <p className="min-w-0 flex-1 truncate text-sm text-[#162B43]">
-                  {batchItems.length === 0
-                    ? "No source files selected"
-                    : `${batchItems.length} files selected`}
-                </p>
-                <button
-                  type="button"
-                  onClick={() => batchInputRef.current?.click()}
-                  className="min-h-11 shrink-0 rounded-lg px-3 py-1.5 text-sm font-medium text-[#0054A4] hover:bg-[#0054A4]/10"
-                >
-                  Choose source files
-                </button>
-              </div>
-
-              {companyListRow}
-
-              {batchStarted && (
-                <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm text-neutral-900">
-                  <input
-                    type="checkbox"
-                    checked={includeAuditManifest}
-                    onChange={e => setIncludeAuditManifest(e.target.checked)}
-                    className="size-5 accent-black"
-                  />
-                  Include audit_manifest.json in ZIP and folder exports
-                </label>
-              )}
-              <div className="flex flex-col gap-2 pt-1 sm:flex-row">
-                <button
-                  type="button"
-                  disabled={!batchItems.length || batchItems.some(item => item.status === "analyzing")}
-                  onClick={handleStartBatch}
-                  className="min-h-11 flex-1 rounded-full bg-[#0054A4] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#00468a] disabled:opacity-40"
-                >
-                  Start batch rename
-                </button>
-                {batchStarted && (
-                  <>
-                    {canSaveToFolder && (
-                      <button
-                        type="button"
-                        disabled={!hasExportableFiles || batchSavingFolder || batchExporting}
-                        onClick={handleBatchSaveToFolder}
-                        className="min-h-11 rounded-full border border-[#0054A4] bg-white px-4 py-2.5 text-sm font-semibold text-[#0054A4] hover:bg-[#0054A4]/5 disabled:opacity-40"
-                      >
-                        {batchSavingFolder ? "Saving…" : "Save to folder"}
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      disabled={!hasExportableFiles || batchExporting || batchSavingFolder}
-                      onClick={handleBatchExportZip}
-                      className="min-h-11 rounded-full border border-[#0054A4] bg-white px-4 py-2.5 text-sm font-semibold text-[#0054A4] hover:bg-[#0054A4]/5 disabled:opacity-40"
-                    >
-                      {batchExporting ? "Exporting…" : "Export all ZIP"}
-                    </button>
-                  </>
-                )}
-              </div>
-            </div>
-
-            {batchStarted && (
-              <>
-                {(() => {
-                  const analyzedCount = batchItems.filter(
-                    (i) => i.status !== "analyzing"
-                  ).length;
-                  const batchBusy = analyzedCount < batchItems.length;
-                  const pct =
-                    batchItems.length > 0
-                      ? Math.round((analyzedCount / batchItems.length) * 100)
-                      : 0;
-                  return (
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between text-xs text-[#536477]">
-                        <span>
-                          {batchBusy
-                            ? `Reading ${analyzedCount} of ${batchItems.length} files…`
-                            : `${batchCompletedCount} of ${batchItems.length} saved`}
-                        </span>
-                        {batchBusy && (
-                          <span className="font-semibold text-[#0054A4]">
-                            {pct}%
-                          </span>
-                        )}
-                      </div>
-                      {batchBusy && (
-                        <div className="h-1 w-full overflow-hidden rounded-full bg-[#0054A4]/20">
-                          <div
-                            className="h-full rounded-full bg-[#0054A4] transition-all duration-300 ease-out"
-                            style={{ width: `${Math.max(6, pct)}%` }}
-                          />
-                        </div>
-                      )}
-                    </div>
-                  );
-                })()}
-
-                <div className="space-y-2.5">
-                  <div className="flex flex-wrap items-center justify-between gap-x-4 border border-neutral-200 bg-white px-3 py-1 text-sm tabular-nums text-neutral-900">
-                    <label className="flex min-h-11 cursor-pointer items-center gap-2">
-                      <input
-                        type="checkbox"
-                        checked={reviewOnly}
-                        onChange={e => setReviewOnly(e.target.checked)}
-                        className="size-5 accent-black"
-                      />
-                      Needs Review ({reviewItems.length})
-                    </label>
-                    <p className="py-2">
-                      Human-Edit Rate <strong>{stats.rate === null ? "—" : `${stats.rate}%`}</strong>
-                      {" "}({stats.edited} of {stats.total})
-                    </p>
-                    {reviewOnly && (
-                      <p className="w-full pb-2 text-xs">Exports still include all ready files with names.</p>
-                    )}
-                  </div>
-                  {reviewOnly && reviewItems.length === 0 && (
-                    <div className="flex items-center justify-between gap-2 text-sm">
-                      <span>No files flagged for review so far.</span>
-                      <button type="button" className="min-h-11 px-3 underline" onClick={() => setReviewOnly(false)}>
-                        Show all
-                      </button>
-                    </div>
-                  )}
-                  {(reviewOnly ? reviewItems : batchItems).map((item) => (
-                    <div
-                      key={item.id}
-                      className="flex flex-col gap-2.5 border border-neutral-200 bg-white p-3 sm:flex-row sm:items-center sm:gap-3"
-                    >
-                      <div className="min-w-0 flex-1 space-y-1.5">
-                        <button
-                          type="button"
-                          disabled={item.status === "analyzing"}
-                          onClick={() => setViewerItem(item)}
-                          className="block min-h-11 max-w-full truncate text-left text-sm font-medium text-[#0054A4] hover:underline disabled:opacity-50"
-                        >
-                          {item.file.name}
-                        </button>
-
-                        <ReviewStatus item={item} />
-                        {item.status === "analyzing" ? (
-                          <div className="h-1 w-full overflow-hidden rounded-full bg-[#0054A4]/20">
-                            <div className="progress-indeterminate h-full rounded-full bg-[#0054A4]" />
-                          </div>
-                        ) : (
-                          <input
-                            type="text"
-                            aria-label={`Company name for ${item.file.name}`}
-                            value={item.editedName}
-                            onChange={(e) =>
-                              setBatchItems((prev) =>
-                                prev.map((doc) =>
-                                  doc.id === item.id
-                                    ? { ...doc, approved: false, editedName: e.target.value }
-                                    : doc
-                                )
-                              )
-                            }
-                            placeholder="Company name"
-                            className="min-h-11 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-[#162B43] focus:outline-black"
-                          />
-                        )}
-
-                        {item.isDuplicate && (
-                          <p className="text-xs text-[#805300]">
-                            Duplicate content (SHA-256 match)
-                          </p>
-                        )}
-                        {item.error && (
-                          <p className="text-xs text-[#B51F32]">{item.error}</p>
-                        )}
-                      </div>
-
-                      <button
-                        type="button"
-                        disabled={
-                          item.status !== "ready" || !item.analysis || !item.editedName.trim()
-                        }
-                        onClick={() => setBatchConfirmId(item.id)}
-                        className={`min-h-11 shrink-0 rounded-full px-4 py-2 text-sm font-semibold text-white disabled:opacity-40 ${
-                          item.approved
-                            ? "bg-[#14643C]"
-                            : "bg-[#0054A4] hover:bg-[#00468a]"
-                        }`}
-                      >
-                        {item.approved ? "Saved" : "Save"}
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </>
-            )}
-          </div>
+          <BatchReview
+            rows={batchRows}
+            busy={batchBusy}
+            onAdd={() => fileInputRef.current?.click()}
+            onApprove={approveAndSaveBatchItem}
+            onEdit={editBatchName}
+            onSkip={skipBatchItem}
+            onRestoreSkipped={restoreSkipped}
+            onClearSkipped={clearSkipped}
+            onClearBatch={clearBatch}
+            onRetry={retryBatchItem}
+          />
         )}
+        <details className="rounded-xl border border-slate-200 bg-white p-4 text-sm">
+          <summary className="cursor-pointer font-semibold">File naming options</summary>
+          <label className="mt-3 flex flex-wrap items-center gap-2">
+            Filename format
+            <select disabled={working} className="rounded-md border border-slate-300 p-2"
+              value={format} onChange={event => changeFormat(event.currentTarget.value as FilenameFormat)}>
+              {filenameFormats.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+            </select>
+          </label>
+          <p className="mt-2 text-xs text-slate-600">
+            Example {formattedStem("Acme Corporation", "2026-12-30", format)}.pdf
+            {format !== "company" && " · Uses the company name alone when no date is found."}
+          </p>
+          {screen !== "SINGLE" && <div className="mt-3">{companyListRow}</div>}
+          {health?.llm_configured && (
+            <div className="mt-3 border-t border-slate-200 pt-3">
+              <label className="flex items-center gap-2 font-medium">
+                <input type="checkbox" checked={useLlmFallback} disabled={working}
+                  onChange={event => setUseLlmFallback(event.currentTarget.checked)} />
+                Improve name suggestions with online AI
+              </label>
+              <p className="mt-1 text-xs text-slate-600">
+                If your browser can’t find a name, this sends a short excerpt and up to 200 imported company names to an online AI service. The original file stays on your device.
+              </p>
+            </div>
+          )}
+        </details>
       </main>
 
       {/* Bottom Bar + Snackbar (mirrors DemoScreen.kt lines 174-198) */}
@@ -1222,15 +883,8 @@ export default function HomePage() {
                 <p className="text-[11px] text-[#536477]">File name</p>
                 <p className="break-all text-[#162B43]">{singleProposal}</p>
               </div>
-              <div>
-                <p className="text-[11px] text-[#536477]">Source method</p>
-                <p className="text-xs text-[#536477]">
-                  {singleItem.analysis.method} (
-                  {Math.round(singleItem.analysis.confidence * 100)}%)
-                </p>
-              </div>
             </div>
-            <CompanyConfirmation suggestion={singleItem.analysis?.suggested_name} />
+            <CompanyConfirmation suggestion={singleItem.editedName} />
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
@@ -1246,38 +900,7 @@ export default function HomePage() {
                 type="submit"
                 className="rounded-full px-4 py-2 text-sm font-semibold text-[#0054A4] hover:bg-[#0054A4]/10"
               >
-                Yes, save
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-
-      {/* Batch Save Confirmation Dialog (mirrors lines 115-121) */}
-      {batchConfirmItem && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/45 p-4">
-          <form onSubmit={handleConfirmBatchSave} className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-xl space-y-4">
-            <h3 className="text-lg font-semibold text-[#162B43]">
-              Is the company name correct?
-            </h3>
-            <p className="text-sm font-medium text-[#162B43]">
-              {batchProposal.filename || batchProposal.error}
-            </p>
-            <CompanyConfirmation suggestion={batchConfirmItem.analysis?.suggested_name} />
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setBatchConfirmId(null)}
-                className="rounded-full px-4 py-2 text-sm font-medium text-[#0054A4] hover:bg-[#0054A4]/10"
-              >
-                Edit name
-              </button>
-              <button
-                type="submit"
-                disabled={!batchProposal.filename}
-                className="rounded-full px-4 py-2 text-sm font-semibold text-[#0054A4] hover:bg-[#0054A4]/10"
-              >
-                Yes, save
+                Save copy
               </button>
             </div>
           </form>
@@ -1410,25 +1033,21 @@ export default function HomePage() {
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/45 p-4">
           <div className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-xl space-y-4">
             <h3 className="text-lg font-semibold text-[#162B43]">
-              About this demo
+              About DocRename AI
             </h3>
             <p className="text-sm leading-relaxed text-[#536477]">
-              Documents are processed 100% on your device using browser PDF.js +
-              PP-OCRv4 ONNX (WebGPU / multi-core WASM) with deterministic naming
-              rules. Raw PDFs and images never leave your browser, and original
-              files stay byte-for-byte unchanged.
+              DocRename reads PDFs and images in your browser. Saving or downloading creates a renamed copy.
             </p>
             <div className="flex items-center justify-between gap-2 pt-1">
               <button
                 type="button"
                 onClick={async () => {
                   await clearModelCache();
-                  setModelsCached(false);
-                  setSnackbarMessage("Cleared cached OCR models");
+                  setSnackbarMessage("Cleared downloaded language files");
                 }}
                 className="rounded-full px-3 py-2 text-xs font-medium text-[#536477] hover:bg-slate-100"
               >
-                Clear model cache
+                Clear downloaded language files
               </button>
               <button
                 type="button"
@@ -1442,7 +1061,7 @@ export default function HomePage() {
         </div>
       )}
 
-      {/* Fullscreen Viewer (mirrors FullscreenViewer lines 514-548) */}
+      {/* Document preview */}
       {viewerItem && viewerItem.previewUrl && (
         <PreviewModal
           key={viewerItem.id}

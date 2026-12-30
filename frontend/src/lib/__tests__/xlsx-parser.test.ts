@@ -74,6 +74,25 @@ describe("xlsx-parser CSV parsing", () => {
 });
 
 describe("xlsx-parser XLSX parsing (lazy fflate)", () => {
+  it("reads prefixed worksheet values and shared strings from exported workbooks", async () => {
+    const xlsx = zipSync({
+      "xl/sharedStrings.xml": strToU8(
+        '<x:sst xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><x:si><x:t>Second Company Inc.</x:t></x:si></x:sst>'
+      ),
+      "xl/worksheets/sheet1.xml": strToU8(
+        `<x:worksheet xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+          <x:sheetData>
+            <x:row r="1"><x:c r="B1" t="str"><x:v>Company Name</x:v></x:c></x:row>
+            <x:row r="2"><x:c r="B2" t="str"><x:v>First Company Inc.</x:v></x:c></x:row>
+            <x:row r="3"><x:c r="B3" t="s"><x:v>0</x:v></x:c></x:row>
+          </x:sheetData>
+        </x:worksheet>`
+      ),
+    });
+
+    expect(await parseCompanyList("registry.xlsx", xlsx)).toEqual(["First Company Inc.", "Second Company Inc."]);
+  });
+
   it("parses shared strings, XML entities, and sparse column refs", async () => {
     const xlsx = buildMinimalXlsx({
       sharedStrings: [

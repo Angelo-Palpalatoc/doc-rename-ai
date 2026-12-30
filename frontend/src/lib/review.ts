@@ -1,14 +1,20 @@
 import type { DocumentItem } from "./types";
 
-export function reviewReasons({ status, analysis }: DocumentItem): string[] {
+export function reviewReasons({ status, analysis, reviewApprovedAt }: DocumentItem): string[] {
   if (status === "error") return ["Analysis failed"];
-  if (status !== "ready" || !analysis) return [];
+  if (status !== "ready" || !analysis || reviewApprovedAt) return [];
   const reasons = [];
   if (analysis.low_ocr_quality) reasons.push("Low OCR quality");
   if (analysis.ambiguous) reasons.push("Multiple matches");
   if (!analysis.suggested_name?.trim()) reasons.push("Missing name");
-  else if (analysis.method === "needs_review" || analysis.confidence < 0.9) reasons.push("Uncertain match");
+  else if (analysis.method === "needs_review" || analysis.method === "company_list_fuzzy" || analysis.confidence < 0.9) {
+    reasons.push("Uncertain match");
+  }
   return reasons;
+}
+
+export function canExportBatchItem(item: DocumentItem): boolean {
+  return item.status === "ready" && !!item.analysis && !!item.editedName.trim() && reviewReasons(item).length === 0;
 }
 
 export function wasHumanEdited(editedName: string, suggestedName?: string | null): boolean {
